@@ -1,0 +1,305 @@
+<?php
+
+namespace Slimani\Assistant\Support;
+
+use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\RichEditor;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\Entry;
+use Filament\Infolists\Components\TextEntry;
+use Filament\Resources\Pages\CreateRecord;
+use Filament\Resources\Pages\EditRecord;
+use Filament\Resources\Pages\Page as ResourcePage;
+use Filament\Resources\Pages\ViewRecord;
+use Filament\Tables\Columns\Column;
+use Filament\Tables\Columns\ImageColumn;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ViewColumn;
+use Filament\Tables\Contracts\HasTable;
+use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
+use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
+use Livewire\Component;
+use Livewire\Mechanisms\HandleComponents\HandleComponents;
+
+use function Livewire\trigger;
+
+/**
+ * The page the user is looking at, rebuilt on the server from the state Livewire signed for the
+ * browser: same filters, search, ticked rows and unsaved form values. A changed state is refused.
+ */
+class OpenPage
+{
+    /** @param  list<string>  $selected */
+    private function __construct(public readonly Component $component, private readonly array $selected) {}
+
+    /** @param  list<string>  $selected  keys of the ticked table rows */
+    public static function fromSnapshot(?string $snapshot, array $selected = []): ?self
+    {
+        $state = json_decode((string) $snapshot, true);
+
+        if (! is_array($state) || ! isset($state['data'], $state['memo'], $state['checksum'])) {
+            return null;
+        }
+
+        [$component, $context] = app(HandleComponents::class)->fromSnapshot($state);
+        trigger('hydrate', $component, $state['memo'], $context);
+
+        $page = new self($component, $selected);
+
+        return $page->isAllowed() ? $page : null;
+    }
+
+    private function isAllowed(): bool
+    {
+        if (! $this->component instanceof ResourcePage) {
+            return true;
+        }
+
+        $resource = $this->component::getResource();
+        $record = $this->record();
+
+        return $resource::canAccess() && match (true) {
+            $this->component instanceof EditRecord => $record && $resource::canEdit($record),
+            $record !== null => $resource::canView($record),
+            default => true,
+        };
+    }
+
+    public function title(): string
+    {
+        $title = method_exists($this->component, 'getTitle') ? $this->component->getTitle() : class_basename($this->component);
+
+        return self::plain($title);
+    }
+
+    /** @return class-string|null */
+    public function resource(): ?string
+    {
+        return $this->component instanceof ResourcePage ? $this->component::getResource() : null;
+    }
+
+    public function record(): ?Model
+    {
+        if (! method_exists($this->component, 'getRecord')) {
+            return null;
+        }
+
+        $record = rescue(fn () => $this->component->getRecord(), report: false);
+
+        return $record instanceof Model ? $record : null;
+    }
+
+    public function hasTable(): bool
+    {
+        return $this->component instanceof HasTable;
+    }
+
+    public function hasForm(): bool
+    {
+        return ! $this->component instanceof ViewRecord && $this->fields()->isNotEmpty();
+    }
+
+    /** The method that saves the open form. */
+    public function submitMethod(): ?string
+    {
+        return match (true) {
+            $this->component instanceof CreateRecord => 'create',
+            $this->component instanceof EditRecord => 'save',
+            default => null,
+        };
+    }
+
+    // --- Tables ------------------------------------------------------------------------------
+
+    /** Every row matching the current search and filters, or only the ticked ones: not just this page of rows. */
+    public function rows(): Builder
+    {
+        /** @var Builder $query */
+        $query = clone $this->component->getFilteredSortedTableQuery();
+
+        return $this->selected === [] ? $query : $query->whereKey($this->selected);
+    }
+
+    public function selectedCount(): int
+    {
+        return count($this->selected);
+    }
+
+    /** @return Collection<string, Column> */
+    public function columns(): Collection
+    {
+        return collect($this->component->getTable()->getVisibleColumns())
+            // A column only shown on phones repeats what the others say.
+            ->filter(fn ($column): bool => $column instanceof Column && ! $column instanceof ImageColumn
+                && blank($column->getHiddenFrom()) && filled(self::plain($column->getLabel())));
+    }
+
+    public function column(string $label): ?Column
+    {
+        return self::match($this->columns(), $label, fn (Column $column): array => [self::plain($column->getLabel()), $column->getName()]);
+    }
+
+    /** What the cell shows on screen: "Paid", not 3. */
+    public function cell(Column $column, Model $record): string
+    {
+        $column->record($record);
+        $column->clearCachedState();
+
+        // Drawn by a view of the app: read the text it shows.
+        if ($column instanceof ViewColumn) {
+            return self::plain(new HtmlString(preg_replace('~<(script|style|svg|template)\b.*?</\1>~is', '', $column->toHtml())));
+        }
+
+        $state = $column->getState();
+        $values = is_iterable($state) ? collect($state) : collect([$state]);
+
+        return $values
+            ->map(fn ($value): string => self::plain($column instanceof TextColumn ? $column->formatState($value) : $value))
+            ->filter(filled(...))
+            ->implode(', ');
+    }
+
+    /** @return array{sum: float, count: int}|null  null when the column is not a number */
+    public function total(Column $column): ?array
+    {
+        $values = $this->rows()->get()->map(function (Model $record) use ($column) {
+            $column->record($record);
+            $column->clearCachedState();
+
+            return $column->getState();
+        })->filter(filled(...));
+
+        return $values->every(fn ($value): bool => is_numeric($value))
+            ? ['sum' => (float) $values->sum(), 'count' => $values->count()]
+            : null;
+    }
+
+    // --- Forms -------------------------------------------------------------------------------
+
+    /** @return Collection<string, Field>  visible fields by state path; passwords are never read */
+    public function fields(): Collection
+    {
+        $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('form') : null;
+
+        return collect($schema?->getFlatFields() ?? [])
+            ->filter(fn (Field $field): bool => ! self::isSecret($field) && filled(self::plain($field->getLabel())))
+            ->keyBy(fn (Field $field): string => $field->getStatePath());
+    }
+
+    public function field(string $label): ?Field
+    {
+        return self::match($this->fields(), $label, fn (Field $field): array => [self::plain($field->getLabel()), $field->getName()]);
+    }
+
+    public function fieldValue(Field $field): string
+    {
+        $state = $field->getRawState();
+
+        return match (true) {
+            $field instanceof Select && ! $field->isMultiple() => blank($state) ? '' : self::plain($field->getOptionLabel()),
+            $field instanceof Select => self::plain(implode(', ', $field->getOptionLabels())),
+            $field instanceof Toggle => $state ? 'Yes' : 'No',
+            $field instanceof RichEditor => Str::limit(self::plain($field->getState()), 200),
+            $field instanceof Repeater => count((array) $state).' lines',
+            is_array($state) => count(array_filter($state)).' items',
+            default => self::plain($state),
+        };
+    }
+
+    /** @return Collection<string, Field> */
+    public function missingFields(): Collection
+    {
+        return $this->fields()->filter(fn (Field $field): bool => $field->isRequired() && ! $field->isDisabled() && blank($field->getRawState()));
+    }
+
+    /** @return Collection<string, Field>  plain text the proofreader may touch */
+    public function textFields(): Collection
+    {
+        return $this->fields()->filter(fn (Field $field): bool => ! $field->isDisabled() && match (true) {
+            $field instanceof Textarea => true,
+            $field instanceof TextInput => $field->getType() === 'text' && ! $field->isNumeric()
+                && ! preg_match('/slug|code|number|reference|url|link|email|phone|token|key/i', $field->getName()),
+            default => false,
+        });
+    }
+
+    // --- View pages --------------------------------------------------------------------------
+
+    /** @return list<array{label: string, value: string}> */
+    public function entries(): array
+    {
+        $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('infolist') : null;
+
+        return collect($schema?->getFlatComponents() ?? [])
+            ->filter(fn ($entry): bool => $entry instanceof Entry && ! preg_match('/password|secret|token|credential/i', $entry->getName()))
+            ->map(function (Entry $entry): array {
+                $state = $entry->getState();
+                $value = collect(is_iterable($state) ? $state : [$state])
+                    ->map(fn ($item): string => self::plain($entry instanceof TextEntry ? $entry->formatState($item) : $item))
+                    ->filter(filled(...))->implode(', ');
+
+                return ['label' => self::plain($entry->getLabel()), 'value' => Str::limit($value, 200)];
+            })
+            ->filter(fn (array $entry): bool => filled($entry['label']) && filled($entry['value']))
+            ->values()->all();
+    }
+
+    // -----------------------------------------------------------------------------------------
+
+    private static function isSecret(Field $field): bool
+    {
+        return ($field instanceof TextInput && $field->isPassword())
+            || preg_match('/password|secret|token|credential|api_?key/i', $field->getStatePath()) === 1;
+    }
+
+    public static function plain(mixed $value): string
+    {
+        $value = match (true) {
+            $value instanceof \BackedEnum => method_exists($value, 'getLabel') ? $value->getLabel() : $value->value,
+            $value instanceof Htmlable => str_replace('<', ' <', $value->toHtml()),
+            $value instanceof \DateTimeInterface => $value->format('Y-m-d'),
+            is_bool($value) => $value ? 'Yes' : 'No',
+            is_scalar($value) => $value,
+            $value instanceof \Stringable => (string) $value,
+            default => '',
+        };
+
+        return Str::squish(html_entity_decode(strip_tags((string) $value)));
+    }
+
+    /**
+     * The item whose name is the closest to what was typed: exact, then the start, then a small typing mistake.
+     *
+     * @template T
+     *
+     * @param  Collection<array-key, T>  $items
+     * @return T|null
+     */
+    public static function match(Collection $items, string $typed, \Closure $names): mixed
+    {
+        $clean = fn (string $name): string => Str::of($name)->ascii()->lower()->replace(['_', '-'], ' ')->squish()->value();
+        $typed = $clean($typed);
+        $score = fn ($item): int => collect($names($item))->filter()->map(function (string $name) use ($clean, $typed): int {
+            $name = $clean($name);
+
+            return match (true) {
+                $name === $typed => 0,
+                $typed !== '' && (str_starts_with($name, $typed) || str_contains(" {$name} ", " {$typed} ")) => 1,
+                mb_strlen($typed) > 3 && levenshtein($name, $typed) <= 2 => 2,
+                default => 9,
+            };
+        })->min() ?? 9;
+
+        $best = $items->sortBy($score)->first();
+
+        return $best !== null && $score($best) < 9 ? $best : null;
+    }
+}

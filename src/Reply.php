@@ -1,0 +1,112 @@
+<?php
+
+namespace Slimani\Assistant;
+
+/** An answer: blocks drawn in the chat, and actions the browser carries out on the open page. */
+class Reply
+{
+    /** @var list<array<string, mixed>> */
+    public array $blocks = [];
+
+    /** @var list<array<string, mixed>> */
+    public array $actions = [];
+
+    /** @var list<string>  what was looked at or done, shown above the answer */
+    public array $steps = [];
+
+    public static function make(?string $text = null): self
+    {
+        $reply = new self;
+
+        return $text === null ? $reply : $reply->text($text);
+    }
+
+    public function step(string $step): self
+    {
+        $this->steps[] = $step;
+
+        return $this;
+    }
+
+    public function text(string $text): self
+    {
+        return $this->block('text', ['text' => $text]);
+    }
+
+    /** @param  list<array{label: string, value: string, hint?: string}>  $items */
+    public function stats(array $items): self
+    {
+        return $this->block('stats', ['items' => $items]);
+    }
+
+    /**
+     * @param  list<string>  $columns
+     * @param  list<array{cells: list<string>, url: ?string}>  $rows
+     */
+    public function table(array $columns, array $rows, ?string $note = null): self
+    {
+        return $this->block('table', ['columns' => $columns, 'rows' => $rows, 'note' => $note]);
+    }
+
+    /** @param  list<array{label: string, value: string, state?: string}>  $fields */
+    public function fields(string $title, array $fields): self
+    {
+        return $this->block('fields', ['title' => $title, 'fields' => $fields]);
+    }
+
+    /** @param  list<array{path: string, label: string, old: string, new: string, diff: list<array{0: string, 1: string}>}>  $changes */
+    public function changes(array $changes): self
+    {
+        return $this->block('changes', ['changes' => $changes]);
+    }
+
+    /** @param  list<array{title: string, hint: string, url: string}>  $links */
+    public function links(array $links): self
+    {
+        return $this->block('links', ['links' => $links]);
+    }
+
+    /** @param  list<string>  $messages  sent as if typed when clicked */
+    public function buttons(array $messages): self
+    {
+        return $this->block('buttons', ['messages' => $messages]);
+    }
+
+    /** Opens a page without a full reload; $then is sent as a message once it is open. */
+    public function open(string $url, ?string $then = null): self
+    {
+        $this->actions[] = ['type' => 'open', 'url' => $url, 'then' => $then];
+
+        return $this;
+    }
+
+    /** @param  list<array{path: string, value: mixed}>  $fields  in order: a field others depend on comes first */
+    public function fill(array $fields): self
+    {
+        $this->actions[] = ['type' => 'fill', 'fields' => $fields];
+
+        return $this;
+    }
+
+    public function refresh(): self
+    {
+        $this->actions[] = ['type' => 'refresh'];
+
+        return $this;
+    }
+
+    public function submit(string $method): self
+    {
+        $this->actions[] = ['type' => 'submit', 'method' => $method];
+
+        return $this;
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function block(string $type, array $data): self
+    {
+        $this->blocks[] = ['type' => $type, ...$data];
+
+        return $this;
+    }
+}

@@ -1,0 +1,80 @@
+<?php
+
+use App\Filament\Resources\Tasks\Pages\CreateTask;
+use App\Filament\Resources\Tasks\Pages\ListTasks;
+use App\Filament\Resources\Tasks\TaskResource;
+use App\Models\Project;
+use App\Models\Task;
+use App\Models\User;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Slimani\Assistant\Engines\ScriptedEngine;
+use Slimani\Assistant\Livewire\AssistantPanel;
+use Slimani\Assistant\Support\OpenPage;
+use Slimani\Assistant\Support\Proofreader;
+use Slimani\Assistant\Support\Resources;
+
+beforeEach(fn () => $this->actingAs(User::factory()->create()));
+
+function seen(Testable $page, array $selected = []): ?OpenPage
+{
+    return OpenPage::fromSnapshot(json_encode($page->snapshot), $selected);
+}
+
+function says(string $message, ?OpenPage $page = null)
+{
+    return (new ScriptedEngine)->reply($message, $page, new Resources);
+}
+
+it('reads a table with its search and only the ticked rows', function () {
+    $tasks = collect(['Call bank', 'Call client', 'Write report'])->map(fn (string $title) => Task::factory()->create(['title' => $title]));
+    $page = Livewire::test(ListTasks::class);
+
+    expect(seen($page)->rows()->count())->toBe(3)
+        ->and(seen($page, [(string) $tasks[2]->id])->rows()->pluck('title')->all())->toBe(['Write report'])
+        ->and(seen($page->searchTable('Call'))->rows()->count())->toBe(2);
+});
+
+it('refuses a page state that was changed in the browser', function () {
+    $state = Livewire::test(ListTasks::class)->snapshot;
+    $state['data']['tableSearch'] = 'changed';
+
+    expect(fn () => OpenPage::fromSnapshot(json_encode($state)))->toThrow(Exception::class);
+});
+
+it('reads unsaved values and finds what to fill', function () {
+    $project = Project::factory()->create(['name' => 'Harbour site']);
+    $page = Livewire::test(CreateTask::class)->fillForm(['title' => 'Not saved']);
+    $reply = says('fill: project=harbour, priority=high, due date=2027-01-05', seen($page));
+
+    expect(seen($page)->fieldValue(seen($page)->field('title')))->toBe('Not saved')
+        ->and(collect($reply->actions[0]['fields'])->pluck('value', 'path')->all())
+        ->toEqual(['data.project_id' => $project->id, 'data.priority' => 'high', 'data.due_at' => '2027-01-05']);
+});
+
+it('asks which one instead of guessing', function () {
+    Project::factory()->create(['name' => 'Harbour site']);
+    Project::factory()->create(['name' => 'Harbour app']);
+    $reply = says('set project to harbour', seen(Livewire::test(CreateTask::class)));
+
+    expect($reply->actions)->toBe([])->and($reply->blocks[0]['text'])->toContain('Which Project?');
+});
+
+it('opens the form and carries the values over', function () {
+    expect(says('new task: title=Call, now, priority=high')->actions[0])
+        ->toBe(['type' => 'open', 'url' => TaskResource::getUrl('create'), 'then' => 'fill: title=Call, now, priority=high']);
+});
+
+it('corrects text but leaves addresses alone', function () {
+    expect(Proofreader::fix('i recieve teh teh file , see https://x.test/teh'))->toBe('I receive the file, see https://x.test/teh')
+        ->and(Proofreader::fix('Costs 12 345.00 DA, node.js v2.1'))->toBe('Costs 12 345.00 DA, node.js v2.1');
+});
+
+it('keeps conversations and never answers a visitor', function () {
+    $panel = Livewire::test(AssistantPanel::class)->call('ask', 'help')->assertSee('Phrases');
+    $first = $panel->get('current');
+    $panel->call('start')->assertDontSee('Phrases')->call('choose', $first)->assertSee('Phrases')->call('forget', $first)->assertSet('current', '');
+
+    auth()->logout();
+    Livewire::test(AssistantPanel::class)->assertForbidden();
+});
