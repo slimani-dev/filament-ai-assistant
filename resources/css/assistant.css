@@ -15,6 +15,13 @@
     .sla-panel { inset-inline-start: auto; width: var(--sla-width); border-inline-start: 1px solid var(--sla-line); }
     html.sla-docked body { padding-inline-end: var(--sla-width); }
 }
+/* The dots behind the chat, and brighter ones that follow the mouse. */
+@property --sla-x { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --sla-y { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.sla-panel::before, .sla-panel::after { content: ''; position: absolute; inset: 4rem 0 0; z-index: -1; pointer-events: none; background: radial-gradient(var(--sla-dot) 1px, transparent 1px) 0 0 / 14px 14px; }
+.sla-panel::after { --sla-x: var(--sla-mouse-x, 0px); --sla-y: var(--sla-mouse-y, 0px); opacity: 0; background-image: radial-gradient(var(--sla-accent) 1.3px, transparent 1.6px); -webkit-mask-image: radial-gradient(circle 6rem at var(--sla-x) var(--sla-y), #000, transparent); mask-image: radial-gradient(circle 6rem at var(--sla-x) var(--sla-y), #000, transparent); transition: opacity .4s, --sla-x .25s ease-out, --sla-y .25s ease-out; }
+.sla-panel.sla-lit::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .sla-panel::after { transition: none; } }
 .sla-panel.sla-wide { width: 100%; border: 0; }
 .sla-wide .sla-body > *, .sla-wide .sla-composer { width: 100%; max-width: 48rem; margin-inline: auto; }
 .sla-wide .sla-user { width: auto !important; margin-inline-end: max(0px, calc(50% - 24rem)) !important; }
@@ -31,7 +38,7 @@
 .sla-menu-list button { padding: .5rem; color: var(--sla-dim); }
 .sla-menu-list button:first-child { flex: 1; text-align: start; color: var(--sla-text); }
 .sla-menu-list p { padding: .5rem; color: var(--sla-dim); }
-.sla-body { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem 1rem; background-image: radial-gradient(var(--sla-dot) 1px, transparent 1px); background-size: 14px 14px; }
+.sla-body { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem 1rem; }
 .sla-empty { margin-block: auto; text-align: center; }
 .sla-empty h3 { margin-block-start: 1.25rem; font-size: 1.15rem; font-weight: 600; }
 .sla-empty p { color: var(--sla-dim); }

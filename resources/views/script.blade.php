@@ -66,6 +66,16 @@
             await this.look();
         },
 
+        // The dots near the mouse light up.
+        light(event) {
+            if (event.pointerType !== 'mouse') return;
+            const panel = event.currentTarget, box = panel.getBoundingClientRect();
+            // The dots start under the header.
+            panel.style.setProperty('--sla-mouse-x', `${event.clientX - box.left}px`);
+            panel.style.setProperty('--sla-mouse-y', `${event.clientY - box.top - panel.firstElementChild.offsetHeight}px`);
+            panel.classList.add('sla-lit');
+        },
+
         // --- Messages ----------------------------------------------------------------------
         async send(text) {
             text = (text ?? '').trim();
