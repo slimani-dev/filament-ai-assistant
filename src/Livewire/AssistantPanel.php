@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Slimani\Assistant\AssistantPlugin;
+use Slimani\Assistant\Engines\Deferred;
 use Slimani\Assistant\Support\OpenPage;
 use Slimani\Assistant\Support\Resources;
 
@@ -30,7 +31,7 @@ class AssistantPanel extends Component
 
     /**
      * @param  list<string>  $selected
-     * @return list<array<string, mixed>>  what the browser does next
+     * @return list<array<string, mixed>> what the browser does next
      */
     public function ask(string $message, ?string $snapshot = null, array $selected = [], bool $quiet = false): array
     {
@@ -56,6 +57,7 @@ class AssistantPanel extends Component
 
         $messages[] = [
             'id' => (string) Str::ulid(), 'from' => 'assistant',
+            'pending' => $reply->pending, 'at' => time(),
             'blocks' => $reply->blocks, 'steps' => $reply->steps, 'seconds' => max(0.1, round(microtime(true) - $started, 1)),
         ];
 
@@ -89,8 +91,55 @@ class AssistantPanel extends Component
         ];
     }
 
+    /** Asked by the browser while an answer is being written. */
+    public function poll(): void
+    {
+        $engine = AssistantPlugin::get()->getEngine();
+        $conversations = $this->conversations();
+
+        foreach ($conversations[$this->current]['messages'] ?? [] as $index => $message) {
+            if (($message['pending'] ?? null) === null || ! $engine instanceof Deferred || ! $reply = $engine->check($message['pending'])) {
+                continue;
+            }
+
+            $conversations[$this->current]['messages'][$index] = [
+                ...$message, 'id' => (string) Str::ulid(), 'pending' => null,
+                'blocks' => $reply->blocks, 'steps' => $reply->steps, 'seconds' => max(1, time() - $message['at']),
+            ];
+            $this->store($conversations);
+            // It may have changed what the page shows.
+            $this->dispatch('sla-answered');
+        }
+    }
+
+    public function decide(string $token, bool $approved): void
+    {
+        $engine = AssistantPlugin::get()->getEngine();
+        $conversations = $this->conversations();
+
+        foreach ($conversations[$this->current]['messages'] ?? [] as $index => $message) {
+            $approval = collect($message['blocks'] ?? [])->search(fn (array $block): bool => $block['type'] === 'approval' && $block['token'] === $token);
+
+            if ($approval === false || ! $engine instanceof Deferred) {
+                continue;
+            }
+
+            $engine->decide($token, $approved);
+            $conversations[$this->current]['messages'][$index]['blocks'][$approval] = ['type' => 'text', 'text' => $approved ? '✓ Approved' : '✕ Refused'];
+            $conversations[$this->current]['messages'][$index]['id'] = (string) Str::ulid();
+            $conversations[$this->current]['messages'][] = [
+                'id' => (string) Str::ulid(), 'from' => 'assistant', 'pending' => $token, 'at' => time(), 'blocks' => [], 'steps' => [], 'seconds' => 0,
+            ];
+            $this->store($conversations);
+
+            return;
+        }
+    }
+
     public function start(): void
     {
+        $engine = AssistantPlugin::get()->getEngine();
+        $engine instanceof Deferred && $engine->forget();
         $this->current = '';
     }
 
@@ -137,6 +186,7 @@ class AssistantPanel extends Component
 
         return view('filament-assistant::panel', [
             'conversations' => array_map(fn (array $conversation): string => $conversation['title'], $conversations),
+            'waiting' => collect($conversations[$this->current]['messages'] ?? [])->contains(fn (array $message): bool => ($message['pending'] ?? null) !== null),
             'messages' => $conversations[$this->current]['messages'] ?? [],
             'greeting' => match (true) {
                 now()->hour < 12 => 'Good morning.',

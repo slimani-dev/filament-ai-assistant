@@ -29,14 +29,15 @@ class ScriptedEngine implements Engine
             ($m = $is('(?:set|change|mets)\s+(.+?)\s+(?:to|=|à)\s+(.+)')) !== null => $this->fill($page, "{$m[0]}={$m[1]}"),
             $is('(?:what is this|read|read (?:this|the) (?:page|form|table)|lis|résume|summary|summari[sz]e(?: this)?)') !== null => $this->read($page),
             ($m = $is('(?:total|sum|somme)(?:\s+(?:of|de|du))?\s+(.+)')) !== null => $this->total($page, $m[0]),
-            $is('(?:count|how many|combien)(?:\s.*)?') !== null => $this->count($page),
+            $is('(?:count|how many|combien)(?: rows| lignes)?') !== null => $this->count($page),
             $is('(?:what is missing|what\'?s missing|missing|qu\'?est-ce qui manque)') !== null => $this->missing($page),
-            $is('(?:proofread|check spelling|fix(?: the)? (?:text|spelling|mistakes)|corrige)(?:\s.*)?') !== null => $this->proofread($page),
+            $is('(?:proofread|check spelling|fix(?: the)? (?:text|spelling|mistakes)|corrige)(?: this)?(?: page| form)?') !== null => $this->proofread($page),
             $is('(?:refresh|reload|actualise)') !== null => Reply::make('Refreshed. Filters and page stay as they were.')->refresh(),
             $is('(?:save|save it|enregistre)') !== null => $this->save($page),
+            $is('saved') !== null => $this->saved($page, $resources),
             ($m = $is('(?:open|go to|show|ouvre)\s+(?:the\s+|les?\s+|la\s+)?(.+)')) !== null => $this->open($resources, $m[0]),
             ($m = $is('(?:find|search|cherche)\s+(.+)')) !== null => $this->find($resources, $m[0]),
-            default => Reply::make('This is the version without AI: it only knows fixed phrases. Try one of these.')->buttons(array_column($this->suggestions($page), 'send')),
+            default => Reply::unsure('This is the version without AI: it only knows fixed phrases. Try one of these.')->buttons(array_column($this->suggestions($page), 'send')),
         };
 
         foreach ($reply->actions as $action) {
@@ -97,7 +98,7 @@ class ScriptedEngine implements Engine
     private function read(?OpenPage $page): Reply
     {
         if ($page === null) {
-            return Reply::make('I do not see a page I can read here.');
+            return Reply::unsure('I do not see a page I can read here.');
         }
 
         if ($page->hasTable()) {
@@ -110,7 +111,7 @@ class ScriptedEngine implements Engine
 
             return Reply::make($page->selectedCount() ? "The {$total} rows you ticked in {$page->title()}:" : "{$page->title()}: {$total} rows with your current search and filters.")
                 ->step("Read {$page->title()} with its search and filters")->step("Counted {$total} rows, showed ".count($rows))
-                ->table($columns->map(fn ($column): string => OpenPage::plain($column->getLabel()))->values()->all(), $rows, $total > 8 ? 'and '.($total - 8).' more' : null);
+                ->table($columns->map(fn ($column): string => OpenPage::plain($column->getLabel()))->values()->all(), $rows, $total > 8 ? 'and '.($total - 8).' more' : null)->view([$this->back($page)]);
         }
 
         if ($page->hasForm()) {
@@ -123,19 +124,20 @@ class ScriptedEngine implements Engine
 
         $entries = $page->entries();
 
-        return $entries === [] ? Reply::make("{$page->title()} has nothing I can read yet.") : Reply::make()->step("Read {$page->title()}")->fields($page->title(), $entries);
+        return $entries === [] ? Reply::make("{$page->title()} has nothing I can read yet.") : Reply::make()->step("Read {$page->title()}")->fields($page->title(), $entries)
+            ->view($page->resource() && $page->record() ? (new Resources)->recordLinks($page->resource(), $page->record()) : [$this->back($page)]);
     }
 
     private function total(?OpenPage $page, string $label): Reply
     {
         if (! $page?->hasTable()) {
-            return Reply::make('Open a table first.');
+            return Reply::unsure('Open a table first.');
         }
 
         $column = $page->column($label);
 
         if ($column === null) {
-            return Reply::make("There is no column “{$label}” here. Columns: ".$page->columns()->map(fn ($column): string => OpenPage::plain($column->getLabel()))->implode(', ').'.');
+            return Reply::unsure("There is no column “{$label}” here. Columns: ".$page->columns()->map(fn ($column): string => OpenPage::plain($column->getLabel()))->implode(', ').'.');
         }
 
         $total = $page->total($column);
@@ -146,20 +148,20 @@ class ScriptedEngine implements Engine
             : Reply::make()->step("Added up {$name} on every matching row")->stats([
                 ['label' => "Total {$name}", 'value' => Number::format($total['sum'], maxPrecision: 2), 'hint' => $page->selectedCount() ? 'ticked rows only' : 'all filtered rows'],
                 ['label' => 'Rows', 'value' => (string) $total['count']],
-            ]);
+            ])->view([$this->back($page)]);
     }
 
     private function count(?OpenPage $page): Reply
     {
         return $page?->hasTable()
-            ? Reply::make()->stats([['label' => $page->title(), 'value' => (string) $page->rows()->count(), 'hint' => $page->selectedCount() ? 'ticked' : 'with your search and filters']])
-            : Reply::make('Open a table first.');
+            ? Reply::make()->stats([['label' => $page->title(), 'value' => (string) $page->rows()->count(), 'hint' => $page->selectedCount() ? 'ticked' : 'with your search and filters']])->view([$this->back($page)])
+            : Reply::unsure('Open a table first.');
     }
 
     private function missing(?OpenPage $page): Reply
     {
         if (! $page?->hasForm()) {
-            return Reply::make('Open a form first.');
+            return Reply::unsure('Open a form first.');
         }
 
         $missing = $page->missingFields();
@@ -172,7 +174,7 @@ class ScriptedEngine implements Engine
     private function proofread(?OpenPage $page): Reply
     {
         if (! $page?->hasForm()) {
-            return Reply::make('Open a form first.');
+            return Reply::unsure('Open a form first.');
         }
 
         $changes = $page->textFields()
@@ -190,10 +192,11 @@ class ScriptedEngine implements Engine
     private function fill(?OpenPage $page, string $pairs): Reply
     {
         if (! $page?->hasForm()) {
-            return Reply::make('Open a form first, or write: new task: title=…');
+            return Reply::unsure('Open a form first, or write: new <item>: <field>=<value>');
         }
 
         $fill = $done = $problems = [];
+        $known = false;
 
         // A comma only separates when another "name=" follows, so texts may contain commas.
         foreach (preg_split('/,\s*(?=[^,=]+=)/u', $pairs) ?: [] as $pair) {
@@ -206,6 +209,7 @@ class ScriptedEngine implements Engine
                 continue;
             }
 
+            $known = true;
             [$value, $problem] = FieldValue::read($field, trim($typed));
 
             if ($problem !== null) {
@@ -222,6 +226,7 @@ class ScriptedEngine implements Engine
         usort($fill, fn (array $a, array $b): int => $b['live'] <=> $a['live']);
 
         $reply = Reply::make();
+        $reply->understood = $done !== [] || $known;
         $done === [] ?: $reply->fields('Filled in, not saved yet', $done)->fill($fill);
         $problems === [] ?: $reply->text(implode("\n", $problems));
 
@@ -233,7 +238,7 @@ class ScriptedEngine implements Engine
         $resource = $resources->find($name);
 
         if ($resource === null) {
-            return Reply::make("I do not know “{$name}” in this panel.");
+            return Reply::unsure("I do not know “{$name}” in this panel.");
         }
 
         if (! $resource::hasPage('create') || ! $resource::canCreate()) {
@@ -241,7 +246,8 @@ class ScriptedEngine implements Engine
         }
 
         return Reply::make("Opening a new {$resource::getModelLabel()}.")
-            ->open($resource::getUrl('create'), $pairs === null ? null : "fill: {$pairs}");
+            ->open($resource::getUrl('create'), $pairs === null ? null : "fill: {$pairs}")
+            ->view([['label' => "New {$resource::getModelLabel()}", 'url' => $resource::getUrl('create'), 'icon' => 'heroicon-o-plus']]);
     }
 
     private function open(Resources $resources, string $name): Reply
@@ -249,13 +255,13 @@ class ScriptedEngine implements Engine
         $resource = $resources->find($name);
 
         if ($resource !== null) {
-            return Reply::make("Opening {$resource::getPluralModelLabel()}.")->open($resource::getUrl());
+            return Reply::make("Opening {$resource::getPluralModelLabel()}.")->open($resource::getUrl())->view([$resources->listLink($resource)]);
         }
 
         $found = $resources->search($name);
 
         return count($found) === 1
-            ? Reply::make("Opening {$found[0]['title']}.")->open($found[0]['url'])
+            ? Reply::make("Opening {$found[0]['title']}.")->open($found[0]['url'])->view([['label' => $found[0]['title'], 'url' => $found[0]['url'], 'icon' => 'heroicon-o-eye']])
             : $this->results($name, $found);
     }
 
@@ -267,7 +273,7 @@ class ScriptedEngine implements Engine
     /** @param  list<array{title: string, hint: string, url: string}>  $found */
     private function results(string $text, array $found): Reply
     {
-        return $found === [] ? Reply::make()->step("Searched every resource for “{$text}”")->text("Nothing found for “{$text}”.") : Reply::make()->step("Searched every resource for “{$text}”")->links($found);
+        return $found === [] ? Reply::unsure("Nothing found for “{$text}”.")->step("Searched every resource for “{$text}”") : Reply::make()->step("Searched every resource for “{$text}”")->links($found);
     }
 
     private function save(?OpenPage $page): Reply
@@ -275,10 +281,38 @@ class ScriptedEngine implements Engine
         $method = $page?->submitMethod();
 
         return match (true) {
-            $method === null => Reply::make('There is no form to save here.'),
+            $method === null => Reply::unsure('There is no form to save here.'),
             $page->missingFields()->isNotEmpty() => $this->missing($page),
-            default => Reply::make('Saving with the form’s own button.')->submit($method),
+            default => Reply::make('Saving with the form’s own button.')->submit($method, 'saved'),
         };
+    }
+
+    /** After a real save: what was saved, and where to go from there. */
+    private function saved(?OpenPage $page, Resources $resources): Reply
+    {
+        $resource = $page?->resource();
+        $record = $page?->record();
+
+        if ($resource === null || $record === null) {
+            return Reply::make('Saved.')->view($resource ? [$resources->listLink($resource)] : []);
+        }
+
+        $facts = collect($page->entries())->whenEmpty(fn () => $page->fields()
+            ->map(fn (Field $field): array => ['label' => OpenPage::plain($field->getLabel()), 'value' => $page->fieldValue($field)])
+            ->filter(fn (array $fact): bool => filled($fact['value']))->values());
+        $title = OpenPage::plain($resource::getRecordTitle($record));
+
+        return Reply::make()->record(
+            $resource::getModelLabel(), $title, 'heroicon-o-check',
+            $facts->reject(fn (array $fact): bool => $fact['value'] === $title)->take(3)->values()->all(),
+            [...$resources->recordLinks($resource, $record), $resources->listLink($resource)],
+        );
+    }
+
+    /** @return array{label: string, url: string, icon: string}|null */
+    private function back(OpenPage $page): ?array
+    {
+        return $page->url() === null ? null : ['label' => "Open {$page->title()}", 'url' => $page->url(), 'icon' => 'heroicon-o-arrow-top-right-on-square'];
     }
 
     private function url(OpenPage $page, Model $record): ?string

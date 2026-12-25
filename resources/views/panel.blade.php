@@ -1,4 +1,4 @@
-<div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()"
+<div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="refresh(true)"
     x-on:keydown.escape.window="if (menu) menu = false; else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="Assistant">
         <header class="sla-head">
@@ -44,6 +44,9 @@
                     <div class="sla-user" dir="auto" wire:key="m-{{ $message['id'] }}">{{ $message['text'] }}</div>
                 @else
                     <div class="sla-answer" wire:key="m-{{ $message['id'] }}">
+                        @if ($message['pending'] ?? null)
+                            <div class="sla-working" role="status"><i></i> Working…</div>
+                        @endif
                         @if ($message['steps'] !== [])
                             <details class="sla-steps">
                                 <summary>Worked {{ $message['seconds'] }}s · {{ count($message['steps']) }} {{ \Illuminate\Support\Str::plural('step', count($message['steps'])) }}<x-filament::icon icon="heroicon-m-chevron-down" /></summary>
@@ -57,13 +60,17 @@
                 @endif
             @endforeach
 
+            @if ($waiting)
+                <span wire:poll.2s="poll" hidden></span>
+            @endif
+
             <div class="sla-user" dir="auto" x-show="busy && sent" x-cloak x-text="sent"></div>
             <div class="sla-working" x-show="busy" x-cloak role="status"><i></i> Working…</div>
         </div>
 
         <footer class="sla-foot">
             <form class="sla-composer" x-on:submit.prevent="send(draft)">
-                <textarea x-ref="prompt" x-model="draft" rows="1" dir="auto" maxlength="4000" placeholder="Ask, or type “help” for the phrases" aria-label="Message"
+                <textarea x-ref="prompt" x-model="draft" rows="1" dir="auto" maxlength="4000" placeholder="Ask anything, or “help”" aria-label="Message"
                     x-on:input="$el.style.height = 'auto'; $el.style.height = Math.min($el.scrollHeight, 160) + 'px'"
                     x-on:keydown.enter="if (! $event.shiftKey && ! $event.isComposing) { $event.preventDefault(); send(draft) }"></textarea>
                 <div class="sla-row">

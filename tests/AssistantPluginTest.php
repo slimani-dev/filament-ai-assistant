@@ -2,6 +2,7 @@
 
 use App\Filament\Resources\Tasks\Pages\CreateTask;
 use App\Filament\Resources\Tasks\Pages\ListTasks;
+use App\Filament\Resources\Tasks\Pages\ViewTask;
 use App\Filament\Resources\Tasks\TaskResource;
 use App\Models\Project;
 use App\Models\Task;
@@ -14,7 +15,10 @@ use Slimani\Assistant\Support\OpenPage;
 use Slimani\Assistant\Support\Proofreader;
 use Slimani\Assistant\Support\Resources;
 
-beforeEach(fn () => $this->actingAs(User::factory()->create()));
+beforeEach(function () {
+    config(['assistant.enabled' => true, 'ai.providers.gemini.key' => 'test']);
+    $this->actingAs(User::factory()->create());
+});
 
 function seen(Testable $page, array $selected = []): ?OpenPage
 {
@@ -77,4 +81,22 @@ it('keeps conversations and never answers a visitor', function () {
 
     auth()->logout();
     Livewire::test(AssistantPanel::class)->assertForbidden();
+});
+
+it('shows what was saved, with only the buttons this user may use', function () {
+    $task = Task::factory()->create(['title' => 'Call bank']);
+    $block = says('saved', seen(Livewire::test(ViewTask::class, ['record' => $task->getRouteKey()])))->blocks[0];
+
+    expect($block['type'])->toBe('record')->and($block['title'])->toBe('Call bank')
+        ->and(array_column($block['links'], 'url'))->toBe([
+            TaskResource::getUrl('view', ['record' => $task]), TaskResource::getUrl('edit', ['record' => $task]), TaskResource::getUrl(),
+        ]);
+});
+
+it('gives buttons for what an answer created or names', function () {
+    $old = Project::factory()->create(['name' => 'Harbour site', 'created_at' => now()->subDay()]);
+    Project::factory()->create(['name' => 'Other one', 'created_at' => now()->subDay()]);
+    $new = Task::factory()->create(['title' => 'Call bank', 'project_id' => $old->id]);
+
+    expect(array_column((new Resources)->mentioned('Added “Call bank” to Harbour site.', now()->subMinute()), 'label'))->toBe(['Call bank', 'Harbour site']);
 });

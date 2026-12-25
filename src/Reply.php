@@ -11,14 +11,47 @@ class Reply
     /** @var list<array<string, mixed>> */
     public array $actions = [];
 
-    /** @var list<string>  what was looked at or done, shown above the answer */
+    /** @var list<string> what was looked at or done, shown above the answer */
     public array $steps = [];
+
+    /** Set when the answer comes later (Engines\Deferred). */
+    public ?string $pending = null;
+
+    /** False when a fixed-phrase engine could not make sense of the message, so another engine may try. */
+    public bool $understood = true;
+
+    public static function pending(string $token): self
+    {
+        $reply = new self;
+        $reply->pending = $token;
+
+        return $reply;
+    }
+
+    public static function unsure(string $text): self
+    {
+        $reply = self::make($text);
+        $reply->understood = false;
+
+        return $reply;
+    }
 
     public static function make(?string $text = null): self
     {
         $reply = new self;
 
         return $text === null ? $reply : $reply->text($text);
+    }
+
+    /** Text written by a model: Markdown, its HTML is dropped. */
+    public function markdown(string $text): self
+    {
+        return $this->block('markdown', ['text' => $text]);
+    }
+
+    public function approval(string $token, string $text): self
+    {
+        return $this->block('approval', ['token' => $token, 'text' => $text]);
     }
 
     public function step(string $step): self
@@ -66,6 +99,27 @@ class Reply
         return $this->block('links', ['links' => $links]);
     }
 
+    /**
+     * Where to go from this answer. The browser hides the ones that lead to the page already open.
+     *
+     * @param  list<array{label: string, url: string, icon: string}|null>  $links  the first is the main one
+     */
+    public function view(array $links): self
+    {
+        $links = array_values(array_filter($links));
+
+        return $links === [] ? $this : $this->block('view', ['links' => $links]);
+    }
+
+    /**
+     * @param  list<array{label: string, value: string}>  $facts
+     * @param  list<array{label: string, url: string, icon: string}|null>  $links
+     */
+    public function record(string $type, string $title, string $icon, array $facts, array $links): self
+    {
+        return $this->block('record', ['kind' => $type, 'title' => $title, 'icon' => $icon, 'facts' => $facts, 'links' => array_values(array_filter($links))]);
+    }
+
     /** @param  list<string>  $messages  sent as if typed when clicked */
     public function buttons(array $messages): self
     {
@@ -95,9 +149,10 @@ class Reply
         return $this;
     }
 
-    public function submit(string $method): self
+    /** Presses the form's own button; $then is sent once it really saved. */
+    public function submit(string $method, ?string $then = null): self
     {
-        $this->actions[] = ['type' => 'submit', 'method' => $method];
+        $this->actions[] = ['type' => 'submit', 'method' => $method, 'then' => $then];
 
         return $this;
     }

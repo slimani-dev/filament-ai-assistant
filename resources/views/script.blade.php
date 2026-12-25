@@ -8,6 +8,7 @@
         sent: '',
         draft: '',
         then: null,
+        here: location.href,
         clean: null,
         context: { title: null, detail: null, suggestions: [] },
 
@@ -28,6 +29,7 @@
             this.$nextTick(() => { this.down(); if (this.open && window.innerWidth >= 1024) this.$refs.prompt?.focus(); });
         },
         // Keep the last question in view, so a long answer is read from its start.
+        elsewhere(url) { const a = new URL(url, location), b = new URL(this.here); return a.pathname !== b.pathname; },
         down() {
             const body = this.$refs.body;
             if (! body) return;
@@ -56,6 +58,7 @@
         lookSoon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.busy || this.look(), 400); },
         async arrived() {
             this.show();
+            this.here = location.href;
             this.clean = this.values(this.page());
             await this.look();
             const then = this.then;
@@ -89,8 +92,21 @@
             // On a phone the panel covers the page: step aside to show the result.
             if (['open', 'fill', 'submit'].includes(action.type) && ! action.then && window.innerWidth < 1024 && this.open) this.toggle();
             if (action.type === 'fill') for (const field of action.fields) await this.set(field.path, field.value);
-            if (action.type === 'submit') { const page = this.page(); await page[action.method](); this.clean = this.values(page); }
+            if (action.type === 'submit') await this.submit(action);
             if (action.type === 'refresh') await this.refresh();
+        },
+        async submit(action) {
+            const page = this.page(), from = location.href;
+            this.then = action.then;
+            await page[action.method]();
+            // Creating moves to the new record, and arrived() goes on from there. Editing stays here.
+            await new Promise((done) => setTimeout(done, 600));
+            if (location.href !== from || ! this.then) return;
+            this.then = null;
+            const wrong = document.querySelector('.fi-page .fi-fo-field-wrp-error-message');
+            if (wrong) return wrong.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            this.clean = this.values(page);
+            setTimeout(() => this.send(action.then, true), 50);
         },
         async set(path, value) {
             await this.page().$set(path, value);
@@ -111,9 +127,10 @@
             await this.set(path, to);
             return true;
         },
-        async refresh() {
+        async refresh(quiet = false) {
             const page = this.page();
             if (page && this.clean !== 'null' && this.values(page) !== this.clean) {
+                if (quiet) return;
                 new FilamentNotification().title('Your unsaved changes were kept').body('Save or reload the page to see the latest version.').warning().send();
                 return;
             }

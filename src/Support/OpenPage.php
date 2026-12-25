@@ -80,6 +80,14 @@ class OpenPage
         return self::plain($title);
     }
 
+    /** The address of the open page with its filters, when it belongs to this site. */
+    public function url(): ?string
+    {
+        $url = (string) request()->headers->get('referer');
+
+        return parse_url($url, PHP_URL_HOST) === request()->getHost() ? $url : null;
+    }
+
     /** @return class-string|null */
     public function resource(): ?string
     {
