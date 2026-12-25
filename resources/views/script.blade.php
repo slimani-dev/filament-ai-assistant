@@ -24,10 +24,29 @@
             }));
             document.addEventListener('change', (event) => { if (event.target.closest?.('.fi-ta')) this.lookSoon(); });
         },
+        // The edge of the panel: dragged, moved with the arrow keys, or double-clicked to put it back.
+        width: Number(localStorage.getItem('sla-width')) || 0,
+        resizing: false,
+        least: 320,
+        most() { return Math.max(this.least, document.documentElement.clientWidth - 480); },
+        fit(width = this.width) {
+            const root = document.documentElement;
+            width ? root.style.setProperty('--sla-width', Math.round(Math.min(Math.max(width, this.least), this.most())) + 'px') : root.style.removeProperty('--sla-width');
+        },
+        resize(width) {
+            this.width = width && Math.round(Math.min(Math.max(width, this.least), this.most()));
+            this.width ? localStorage.setItem('sla-width', this.width) : localStorage.removeItem('sla-width');
+            this.fit();
+        },
+        drag(event) {
+            if (this.resizing) this.resize(document.documentElement.dir === 'rtl' ? event.clientX : document.documentElement.clientWidth - event.clientX);
+        },
+        nudge(by) { this.resize(this.$root.querySelector('.sla-panel').offsetWidth + (document.documentElement.dir === 'rtl' ? -by : by)); },
         toggle() { this.open = ! this.open; this.show(); if (this.open) this.look(); },
         show() {
             localStorage.setItem('sla-open', this.open ? '1' : '0');
             document.documentElement.classList.toggle('sla-docked', this.open);
+            this.fit();
             this.$nextTick(() => { this.down(); if (this.open && window.innerWidth >= 1024) this.$refs.prompt?.focus(); });
         },
         // Keep the last question in view, so a long answer is read from its start.

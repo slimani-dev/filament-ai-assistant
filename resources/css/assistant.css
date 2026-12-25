@@ -14,7 +14,11 @@
 @media (min-width: 1024px) {
     .sla-panel { inset-inline-start: auto; width: var(--sla-width); border-inline-start: 1px solid var(--sla-line); }
     html.sla-docked body { padding-inline-end: var(--sla-width); }
+    .sla-edge { position: absolute; z-index: 5; inset-block: 0; inset-inline-start: -5px; display: block; width: 10px; cursor: col-resize; touch-action: none; outline: none; }
+    .sla-edge::after { content: ''; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 3px; background: var(--sla-accent); opacity: 0; transition: opacity .15s; }
+    .sla-edge:is(:hover, :focus-visible, .sla-moving)::after { opacity: 1; }
 }
+@media (max-width: 1023px) { .sla-edge { display: none; } }
 /* The dots behind the chat, and brighter ones that follow the mouse. */
 @property --sla-x { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --sla-y { syntax: '<length>'; inherits: false; initial-value: 0px; }
@@ -159,6 +163,7 @@
 .sla-go a { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem; border: 1px solid var(--sla-line); }
 .sla-go a:hover { border-color: var(--sla-accent); }
 .sla-go svg { width: 1rem; height: 1rem; }
+.sla-text { unicode-bidi: plaintext; text-align: start; }
 .sla-md { overflow-wrap: anywhere; }
 .sla-md > * + * { margin-block-start: .5rem; }
 .sla-md ul { list-style: disc; padding-inline-start: 1.2rem; }

@@ -73,5 +73,6 @@
     "You left the page this was for": "Vous avez quitté la page concernée",
     "form": "formulaire",
     "rows: :count": "lignes : :count",
-    "ticked: :count": "cochées : :count"
+    "ticked: :count": "cochées : :count",
+    "Drag to resize": "Glisser pour redimensionner"
 }

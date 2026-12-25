@@ -2,6 +2,9 @@
     x-on:keydown.escape.window="if (menu) menu = false; else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
         x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')">
+        <div class="sla-edge" role="separator" aria-orientation="vertical" tabindex="0" title="{{ __('Drag to resize') }}" aria-label="{{ __('Drag to resize') }}" x-show="! wide" :class="resizing && 'sla-moving'"
+            x-on:pointerdown.prevent="resizing = true; $el.setPointerCapture($event.pointerId)" x-on:pointermove="drag($event)" x-on:pointerup="resizing = false" x-on:pointercancel="resizing = false"
+            x-on:dblclick="resize(0)" x-on:keydown.left.prevent="nudge(24)" x-on:keydown.right.prevent="nudge(-24)" x-on:resize.window="fit()"></div>
         <header class="sla-head">
             <div class="sla-menu" x-on:click.outside="menu = false">
                 <button type="button" class="sla-title" x-on:click="menu = ! menu" :aria-expanded="menu">
