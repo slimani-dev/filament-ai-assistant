@@ -3,8 +3,11 @@
 namespace Slimani\Assistant\Engines;
 
 use Filament\Forms\Components\Field;
+use Filament\Tables\Columns\Column;
+use Filament\Tables\Columns\ViewColumn;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Number;
+use Illuminate\Support\Str;
 use Slimani\Assistant\Reply;
 use Slimani\Assistant\Support\FieldValue;
 use Slimani\Assistant\Support\OpenPage;
@@ -27,7 +30,7 @@ class ScriptedEngine implements Engine
             ($m = $is('(?:new|create|add|nouveau|nouvelle|ajoute)\s+(?:an?\s+|une?\s+)?(.+)')) !== null => $this->create($resources, $m[0]),
             ($m = $is('fill\s*:\s*(.+)')) !== null => $this->fill($page, $m[0]),
             ($m = $is('(?:set|change|mets)\s+(.+?)\s+(?:to|=|à)\s+(.+)')) !== null => $this->fill($page, "{$m[0]}={$m[1]}"),
-            $is('(?:what is this|read|read (?:this|the) (?:page|form|table)|lis|résume|summary|summari[sz]e(?: this)?)') !== null => $this->read($page),
+            $is('(?:what is this|(?:read|check|sum up|summari[sz]e)(?: (?:this|the)(?: page| form| table)?)?|lis|résume|summary|summari[sz]e(?: this)?)') !== null => $this->read($page),
             ($m = $is('(?:total|sum|somme)(?:\s+(?:of|de|du))?\s+(.+)')) !== null => $this->total($page, $m[0]),
             $is('(?:count|how many|combien)(?: rows| lignes)?') !== null => $this->count($page),
             $is('(?:what is missing|what\'?s missing|missing|qu\'?est-ce qui manque)') !== null => $this->missing($page),
@@ -63,7 +66,7 @@ class ScriptedEngine implements Engine
 
         return array_map(fn (array $item): array => array_combine(['icon', 'title', 'hint', 'send'], $item), array_values(array_filter(match (true) {
             $page?->hasTable() => [
-                ['heroicon-o-table-cells', 'Read this table', 'With your search and filters', 'read this table'],
+                ['heroicon-o-table-cells', 'Sum up this table', 'How it splits, totals, what is missing', 'sum up this table'],
                 ['heroicon-o-calculator', 'How many?', 'Count the rows, or the ticked ones', 'how many'],
                 $new,
                 ['heroicon-o-arrow-path', 'Refresh', 'Without losing your filters', 'refresh'],
@@ -71,10 +74,10 @@ class ScriptedEngine implements Engine
             $page?->hasForm() => [
                 ['heroicon-o-pencil', 'Proofread', 'Check the texts of this form', 'proofread'],
                 ['heroicon-o-exclamation-circle', 'What is missing?', 'Required fields still empty', 'what is missing'],
-                ['heroicon-o-document-text', 'Read this form', 'Including unsaved changes', 'read this form'],
+                ['heroicon-o-document-text', 'Check this form', 'Ready to save?', 'check this form'],
             ],
             $page?->record() !== null => [
-                ['heroicon-o-document-text', 'Read this page', 'Everything shown here', 'read this page'],
+                ['heroicon-o-document-text', 'Check this page', 'What is still empty', 'check this page'],
                 $new,
             ],
             default => [
@@ -90,7 +93,7 @@ class ScriptedEngine implements Engine
         return Reply::make('What I understand without AI:')->fields('Phrases', [
             ['label' => 'Any page', 'value' => 'open <list> · find <text> · new <item> · refresh'],
             ['label' => 'Create', 'value' => 'new <item>: <field>=<value>, <field>=<value>'],
-            ['label' => 'On a table', 'value' => 'read this table · how many · total <column> (ticked rows only, if any)'],
+            ['label' => 'On a table', 'value' => 'sum up this table · how many · total <column> (ticked rows only, if any)'],
             ['label' => 'On a form', 'value' => 'set <field> to <value> · what is missing · proofread · save it'],
         ])->buttons(array_column($this->suggestions($page), 'send'));
     }
@@ -101,31 +104,86 @@ class ScriptedEngine implements Engine
             return Reply::unsure('I do not see a page I can read here.');
         }
 
-        if ($page->hasTable()) {
-            $columns = $page->columns()->take(3);
-            $total = $page->rows()->count();
-            $rows = $page->rows()->limit(8)->get()->map(fn (Model $record): array => [
-                'cells' => $columns->map(fn ($column): string => $page->cell($column, $record))->values()->all(),
-                'url' => $this->url($page, $record),
-            ])->all();
+        return match (true) {
+            $page->hasTable() => $this->readTable($page),
+            $page->hasForm() => $this->readForm($page),
+            default => $this->readRecord($page),
+        };
+    }
 
-            return Reply::make($page->selectedCount() ? "The {$total} rows you ticked in {$page->title()}:" : "{$page->title()}: {$total} rows with your current search and filters.")
-                ->step("Read {$page->title()} with its search and filters")->step("Counted {$total} rows, showed ".count($rows))
-                ->table($columns->map(fn ($column): string => OpenPage::plain($column->getLabel()))->values()->all(), $rows, $total > 8 ? 'and '.($total - 8).' more' : null)->view([$this->back($page)]);
+    /** The table is on the screen already: say what it does not show at a glance. */
+    private function readTable(OpenPage $page): Reply
+    {
+        $total = $page->rows()->count();
+        $what = $page->selectedCount() ? 'the rows you ticked' : $page->title();
+
+        if ($total === 0) {
+            return Reply::make("Nothing in {$what} with your current search and filters.");
         }
 
-        if ($page->hasForm()) {
-            return Reply::make('Including what you typed and did not save yet:')->step("Read the form {$page->title()}")->fields($page->title(), $page->fields()->map(fn (Field $field): array => [
-                'label' => OpenPage::plain($field->getLabel()),
-                'value' => filled($value = $page->fieldValue($field)) ? $value : '—',
-                'state' => $field->isRequired() && blank($field->getRawState()) ? 'missing' : '',
-            ])->values()->all());
+        ['groups' => $groups, 'gaps' => $gaps] = $page->insights();
+        $amounts = $page->amounts()->take(3)
+            ->map(fn (Column $column): ?array => ($sum = $page->total($column)) === null ? null : [
+                'label' => 'Total '.OpenPage::plain($column->getLabel()), 'value' => Number::format($sum['sum'], maxPrecision: 2),
+            ])->filter()->values()->all();
+        $missing = array_map(fn (array $gap): array => [
+            'label' => $gap['label'], 'count' => $gap['records']->count(),
+            'records' => $gap['records']->take(4)->map(fn (Model $record): array => ['label' => $this->name($page, $record), 'url' => $this->url($page, $record, 'edit')])->all(),
+        ], $gaps);
+
+        $reply = Reply::make()->step("Read {$page->title()} with its search and filters")
+            ->stats([['label' => $page->selectedCount() ? 'Ticked' : $page->title(), 'value' => (string) $total], ...$amounts])
+            ->insights($groups, $missing);
+
+        if ($total > OpenPage::SAMPLE) {
+            $reply->text('The split and the gaps are from the first '.OpenPage::SAMPLE.' rows.');
         }
 
-        $entries = $page->entries();
+        return $groups === [] && $gaps === [] && $amounts === [] ? $reply->text('Nothing is missing, and there is nothing to group.') : $reply;
+    }
 
-        return $entries === [] ? Reply::make("{$page->title()} has nothing I can read yet.") : Reply::make()->step("Read {$page->title()}")->fields($page->title(), $entries)
-            ->view($page->resource() && $page->record() ? (new Resources)->recordLinks($page->resource(), $page->record()) : [$this->back($page)]);
+    private function readForm(OpenPage $page): Reply
+    {
+        $missing = $page->missingFields();
+        $empty = $page->fields()->reject(fn (Field $field): bool => $field->isDisabled() || $field->isRequired() || filled($page->fieldValue($field)));
+        $mistakes = $page->textFields()->filter(fn (Field $field): bool => Proofreader::fix((string) $field->getRawState()) !== trim((string) $field->getRawState()));
+        $names = fn ($fields): string => $fields->map(fn (Field $field): string => OpenPage::plain($field->getLabel()))->implode(', ');
+
+        $facts = array_values(array_filter([
+            $missing->isEmpty() ? null : ['label' => 'Required', 'value' => $names($missing), 'state' => 'missing'],
+            $mistakes->isEmpty() ? null : ['label' => 'Text to check', 'value' => $names($mistakes)],
+            $empty->isEmpty() ? null : ['label' => 'Left empty', 'value' => $names($empty)],
+        ]));
+
+        $reply = Reply::make($missing->isEmpty() ? 'Ready to save.' : 'Not ready to save yet.')->step("Read the form {$page->title()}, with your unsaved changes");
+        $facts === [] ?: $reply->fields($page->title(), $facts);
+
+        return $reply->buttons([...($mistakes->isEmpty() ? [] : ['proofread']), ...($missing->isEmpty() ? ['save it'] : [])]);
+    }
+
+    private function readRecord(OpenPage $page): Reply
+    {
+        $empty = $page->emptyEntries();
+        $links = $page->resource() && $page->record() ? (new Resources)->recordLinks($page->resource(), $page->record()) : [];
+
+        if ($page->entries() === [] && $empty === []) {
+            return Reply::unsure("{$page->title()} has nothing I can read yet.");
+        }
+
+        return Reply::make($empty === [] ? 'Everything is filled in here.' : 'Still empty here: '.implode(', ', $empty).'.')
+            ->step("Read {$page->title()}")->view($links);
+    }
+
+    private function name(OpenPage $page, Model $record): string
+    {
+        $resource = $page->resource();
+        $name = $resource !== null && $record instanceof ($resource::getModel()) ? OpenPage::plain($resource::getRecordTitle($record)) : '';
+        $first = $page->columns()->first();
+
+        // A first name alone is not enough when the table shows the full one.
+        $shown = $first === null || $first instanceof ViewColumn ? '' : $page->cell($first, $record);
+
+        return Str::limit(str_contains($shown, $name) && $shown !== '' ? $shown : $name, 40) ?: '#'.$record->getKey();
     }
 
     private function total(?OpenPage $page, string $label): Reply
@@ -315,12 +373,13 @@ class ScriptedEngine implements Engine
         return $page->url() === null ? null : ['label' => "Open {$page->title()}", 'url' => $page->url(), 'icon' => 'heroicon-o-arrow-top-right-on-square'];
     }
 
-    private function url(OpenPage $page, Model $record): ?string
+    private function url(OpenPage $page, Model $record, string $first = 'view'): ?string
     {
         $resource = $page->resource();
 
         return match (true) {
             $resource === null || ! $record instanceof ($resource::getModel()) => null,
+            $first === 'edit' && $resource::hasPage('edit') && $resource::canEdit($record) => $resource::getUrl('edit', ['record' => $record]),
             $resource::hasPage('view') && $resource::canView($record) => $resource::getUrl('view', ['record' => $record]),
             $resource::hasPage('edit') && $resource::canEdit($record) => $resource::getUrl('edit', ['record' => $record]),
             default => null,

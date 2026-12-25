@@ -81,6 +81,17 @@ class Reply
         return $this->block('table', ['columns' => $columns, 'rows' => $rows, 'note' => $note]);
     }
 
+    /**
+     * What a table does not show at a glance: how its rows split, and what is missing in which record.
+     *
+     * @param  list<array{label: string, parts: list<array{label: string, count: int, percent: int}>}>  $groups
+     * @param  list<array{label: string, count: int, records: list<array{label: string, url: ?string}>}>  $gaps
+     */
+    public function insights(array $groups, array $gaps): self
+    {
+        return $groups === [] && $gaps === [] ? $this : $this->block('insights', ['groups' => $groups, 'gaps' => $gaps]);
+    }
+
     /** @param  list<array{label: string, value: string, state?: string}>  $fields */
     public function fields(string $title, array $fields): self
     {

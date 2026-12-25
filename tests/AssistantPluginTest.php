@@ -100,3 +100,15 @@ it('gives buttons for what an answer created or names', function () {
 
     expect(array_column((new Resources)->mentioned('Added “Call bank” to Harbour site.', now()->subMinute()), 'label'))->toBe(['Call bank', 'Harbour site']);
 });
+
+it('sums up a table instead of repeating it', function () {
+    Task::factory()->count(2)->create(['priority' => 'high', 'due_at' => now()]);
+    $late = Task::factory()->create(['title' => 'No date', 'priority' => 'low', 'due_at' => null]);
+    $blocks = collect(says('read this table', seen(Livewire::test(ListTasks::class)))->blocks)->keyBy('type');
+    $gap = collect($blocks['insights']['gaps'])->first(fn (array $gap): bool => $gap['records'][0]['label'] === 'No date');
+
+    expect($blocks)->not->toHaveKey('table')
+        ->and($blocks['stats']['items'][0]['value'])->toBe('3')
+        ->and(collect($blocks['insights']['groups'])->pluck('parts')->flatten(1)->pluck('count', 'label')->all())->toMatchArray(['High' => 2, 'Low' => 1])
+        ->and($gap['records'][0]['url'])->toBe(TaskResource::getUrl('edit', ['record' => $late]));
+});

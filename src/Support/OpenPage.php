@@ -155,8 +155,15 @@ class OpenPage
         return self::match($this->columns(), $label, fn (Column $column): array => [self::plain($column->getLabel()), $column->getName()]);
     }
 
-    /** What the cell shows on screen: "Paid", not 3. */
+    /** What the cell shows on screen: "Paid", not 3. A dash drawn for "nothing" is nothing. */
     public function cell(Column $column, Model $record): string
+    {
+        $text = $this->cellText($column, $record);
+
+        return in_array($text, ['—', '–', '-'], true) ? '' : $text;
+    }
+
+    private function cellText(Column $column, Model $record): string
     {
         $column->record($record);
         $column->clearCachedState();
@@ -173,6 +180,51 @@ class OpenPage
             ->map(fn ($value): string => self::plain($column instanceof TextColumn ? $column->formatState($value) : $value))
             ->filter(filled(...))
             ->implode(', ');
+    }
+
+    /** Rows read for a summary; counts and totals always use every row. */
+    public const int SAMPLE = 300;
+
+    /**
+     * How the rows split, and what is missing.
+     *
+     * @return array{groups: list<array{label: string, parts: list<array{label: string, count: int, percent: int}>}>, gaps: list<array{label: string, records: Collection<int, Model>}>}
+     */
+    public function insights(): array
+    {
+        $records = $this->rows()->limit(self::SAMPLE)->get();
+        $groups = $gaps = [];
+
+        foreach ($this->columns() as $column) {
+            $label = self::plain($column->getLabel());
+            $values = $records->map(fn (Model $record): string => $this->cell($column, $record));
+            $filled = $values->filter(filled(...));
+
+            // Empty everywhere is a field nobody uses, not something to chase.
+            if ($filled->isNotEmpty() && $filled->count() < $values->count()) {
+                $gaps[] = ['label' => $label, 'records' => $records->filter(fn (Model $record, int $index): bool => blank($values[$index]))->values()];
+            }
+
+            $counts = $filled->countBy()->sortDesc();
+
+            // A few values that repeat: a status, a client. Not names, dates or amounts.
+            if ($counts->count() >= 2 && $counts->count() <= 6 && $counts->max() > 1 && $filled->contains(fn (string $value): bool => ! is_numeric($value))) {
+                $groups[] = ['label' => $label, 'parts' => $counts->map(fn (int $count, string $value): array => [
+                    'label' => $value, 'count' => $count, 'percent' => (int) round($count * 100 / $filled->count()),
+                ])->values()->all()];
+            }
+        }
+
+        return ['groups' => array_slice($groups, 0, 3), 'gaps' => $gaps];
+    }
+
+    /** @return Collection<int, Column>  money and number columns worth adding up */
+    public function amounts(): Collection
+    {
+        return $this->columns()
+            ->filter(fn (Column $column): bool => $column instanceof TextColumn && ($column->isMoney() || $column->isNumeric()))
+            ->reject(fn (Column $column): bool => (bool) preg_match('/(^|_)(id|sort|order|year|rate)$/', $column->getName()))
+            ->values();
     }
 
     /** @return array{sum: float, count: int}|null  null when the column is not a number */
@@ -240,6 +292,18 @@ class OpenPage
     }
 
     // --- View pages --------------------------------------------------------------------------
+
+    /** @return list<string>  names of what this page shows without a value */
+    public function emptyEntries(): array
+    {
+        $filled = array_column($this->entries(), 'label');
+        $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('infolist') : null;
+
+        return collect($schema?->getFlatComponents() ?? [])
+            ->filter(fn ($entry): bool => $entry instanceof TextEntry && blank($entry->getState()))
+            ->map(fn (Entry $entry): string => self::plain($entry->getLabel()))
+            ->filter(filled(...))->diff($filled)->unique()->values()->all();
+    }
 
     /** @return list<array{label: string, value: string}> */
     public function entries(): array

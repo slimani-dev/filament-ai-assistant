@@ -146,3 +146,17 @@
 .sla-approval footer { display: flex; gap: .5rem; padding: 0 .9rem .8rem; }
 .sla-approval button { padding: .4rem .9rem; border: 1px solid var(--sla-line); border-radius: .7rem; font-size: .8rem; font-weight: 500; }
 .sla-approval button:first-child { color: #fff; background: var(--primary-600); border-color: transparent; }
+.sla-split ul { display: grid; gap: .6rem; padding: .8rem .9rem; }
+.sla-split li { display: grid; grid-template-columns: 1fr auto; gap: .25rem .75rem; font-size: .8rem; overflow-wrap: anywhere; }
+.sla-split b, .sla-gaps b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sla-split i { grid-column: 1 / -1; height: .35rem; border-radius: 1rem; background: linear-gradient(var(--primary-500), var(--primary-500)) no-repeat var(--sla-line); background-size: var(--part) 100%; }
+[dir=rtl] .sla-split i { background-position: right; }
+.sla-gaps > div { padding: .65rem .9rem; }
+.sla-gaps > div + div { border-block-start: 1px solid var(--sla-line); }
+.sla-gaps strong { font-size: .8rem; font-weight: 500; }
+.sla-gaps strong b { margin-inline-start: .25rem; padding: .05rem .4rem; border-radius: .5rem; font-size: .7rem; color: var(--warning-700); background: color-mix(in oklab, var(--warning-500) 18%, transparent); }
+.dark .sla-gaps strong b { color: var(--warning-400); }
+.sla-gaps p { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block-start: .4rem; }
+.sla-gaps :is(p a, p span) { max-width: 100%; padding: .2rem .6rem; border: 1px solid var(--sla-line); border-radius: .6rem; font-size: .8rem; }
+.sla-gaps a:hover { border-color: var(--sla-accent); color: var(--sla-accent); }
+.sla-gaps small { color: var(--sla-dim); }
