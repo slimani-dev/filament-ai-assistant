@@ -356,12 +356,28 @@ class OpenPage
                 $controls['sort'] = $choice('tableSort', $names, $component->tableSort);
             }
 
+            if (count($groups = $table->getGroups()) > 1 && ! method_exists($component, 'assistantControls')) {
+                $names = collect($groups)->mapWithKeys(fn ($group): array => [$group->getId().':asc' => self::plain($group->getLabel())])->all();
+                $controls['group'] = $choice('tableGrouping', $names, $component->tableGrouping);
+            }
+
             $controls = $controls->merge($this->filterControls($component->getTableFiltersForm(), $table->hasDeferredFilters() ? 'applyTableFilters' : null));
         } elseif (! $component instanceof Widget && method_exists($component, 'getFiltersForm')) {
             $controls = $controls->merge($this->filterControls($component->getFiltersForm(), null));
         }
 
+        // What only this page has: [name => [path, keys (value => label) or none for free text, current]].
+        foreach (method_exists($component, 'assistantControls') ? $component->assistantControls() : [] as $name => $control) {
+            $controls[$name] = isset($control['keys']) ? $choice($control['path'], $control['keys'], $control['current'] ?? null) : ['path' => $control['path'], 'current' => $control['current'] ?? null];
+        }
+
         return $controls;
+    }
+
+    /** What the page wants the assistant to know besides its rows and fields. @return array<string, mixed> */
+    public function context(): array
+    {
+        return method_exists($this->component, 'assistantContext') ? $this->component->assistantContext() : [];
     }
 
     /** @return array<string, array<string, mixed>> */

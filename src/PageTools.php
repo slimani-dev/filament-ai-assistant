@@ -57,7 +57,7 @@ class PageTools
     {
         $controls = $page->controls()->map(fn (array $control): array => array_filter(['now' => $control['current'] ?? null, 'options' => $control['options'] ?? null]) ?: ['now' => 'not set'])->all();
 
-        return ['title' => $page->title()] + array_filter(['controls' => $controls]) + ($page->figures() ?? match (true) {
+        return ['title' => $page->title()] + array_filter(['controls' => $controls]) + $page->context() + ($page->figures() ?? match (true) {
             $page->hasTable() => $this->table($page, $rows, $skip),
             $page->hasForm() => $this->form($page),
             default => ['kind' => 'record', 'fields' => $page->entries(), 'empty' => $page->emptyEntries()],
