@@ -3,9 +3,6 @@
         open: localStorage.getItem('sla-open') === '1',
         reading: true,
         busy: false,
-        mouse: null,
-        moved: 0,
-        drawing: false,
         menu: false,
         wide: false,
         sent: '',
@@ -69,60 +66,14 @@
             await this.look();
         },
 
-        // The dots near the mouse swell into squares that almost touch. They follow it late and shrink back slowly.
+        // The dots near the mouse light up.
         light(event) {
-            if (event.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            const box = this.$refs.dots.getBoundingClientRect();
-            this.moved = performance.now();
-            this.mouse = { x: event.clientX - box.left, y: event.clientY - box.top };
-            if (this.drawing) return;
-            this.drawing = true;
-            const canvas = this.$refs.dots, pen = canvas.getContext('2d'), cell = 14, reach = 84, sizes = new Map();
-            const at = { ...this.mouse };
-            let before = performance.now();
-            const draw = (now) => {
-                // The same speed on every screen, whatever its refresh rate.
-                const time = Math.min(50, now - before), ease = (ms) => 1 - Math.exp(-time / ms);
-                before = now;
-                const ratio = window.devicePixelRatio || 1, width = canvas.clientWidth, height = canvas.clientHeight;
-                if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-                    canvas.width = Math.round(width * ratio);
-                    canvas.height = Math.round(height * ratio);
-                }
-                pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-                pen.clearRect(0, 0, width, height);
-                pen.fillStyle = getComputedStyle(canvas).color;
-                // At rest they fade away, until the mouse moves again.
-                if (now - this.moved > 2500) this.mouse = null;
-                if (this.mouse) {
-                    at.x += (this.mouse.x - at.x) * ease(160);
-                    at.y += (this.mouse.y - at.y) * ease(160);
-                    for (let column = Math.floor((at.x - reach) / cell); column <= (at.x + reach) / cell; column++) {
-                        for (let row = Math.floor((at.y - reach) / cell); row <= (at.y + reach) / cell; row++) {
-                            const key = `${column},${row}`;
-                            if (! sizes.has(key)) sizes.set(key, { column, row, size: 0 });
-                        }
-                    }
-                }
-                for (const [key, dot] of sizes) {
-                    const x = (dot.column + .5) * cell, y = (dot.row + .5) * cell;
-                    const near = this.mouse ? Math.max(0, 1 - Math.hypot(x - at.x, y - at.y) / reach) : 0;
-                    const goal = near * near * (3 - 2 * near);
-                    dot.size += (goal - dot.size) * ease(goal > dot.size ? 110 : 420);
-                    if (dot.size < .01 && goal < .01) {
-                        sizes.delete(key);
-                        continue;
-                    }
-                    const side = 2 + dot.size * 10.5;
-                    pen.globalAlpha = Math.min(1, dot.size * 4) * (.6 - dot.size * .25);
-                    pen.beginPath();
-                    pen.roundRect(x - side / 2, y - side / 2, side, side, Math.max(1, 2.5 * (1 - dot.size) + 1));
-                    pen.fill();
-                }
-                if (sizes.size) return requestAnimationFrame(draw);
-                this.drawing = false;
-            };
-            requestAnimationFrame(draw);
+            if (event.pointerType !== 'mouse') return;
+            const panel = event.currentTarget, box = panel.getBoundingClientRect();
+            // The dots start under the header.
+            panel.style.setProperty('--sla-mouse-x', `${event.clientX - box.left}px`);
+            panel.style.setProperty('--sla-mouse-y', `${event.clientY - box.top - panel.firstElementChild.offsetHeight}px`);
+            panel.classList.add('sla-lit');
         },
 
         // --- Messages ----------------------------------------------------------------------
