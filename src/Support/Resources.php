@@ -68,43 +68,26 @@ class Resources
     }
 
     /**
-     * Buttons for the records an answer talks about: the ones it names, or else the ones it just created.
+     * Buttons for the records made while an answer was written.
      *
      * @return list<array{label: string, url: string, icon: string}>
      */
-    public function mentioned(string $text, ?\DateTimeInterface $since = null, int $limit = 3): array
+    public function created(\DateTimeInterface $since, int $limit = 3): array
     {
-        $new = $named = [];
+        return $this->all()
+            ->filter(fn (string $resource): bool => (new ($resource::getModel()))->usesTimestamps())
+            ->flatMap(fn (string $resource) => $resource::getEloquentQuery()->where((new ($resource::getModel()))->getQualifiedCreatedAtColumn(), '>=', $since)->limit($limit)->get()
+                ->map(fn (Model $record): ?array => $this->button($resource, $record)))
+            ->filter()->unique('url')->take($limit)->values()->all();
+    }
 
-        foreach ($this->all() as $resource) {
-            $model = $resource::getModel();
-            $table = (new $model)->getTable();
-            $title = $resource::getRecordTitleAttribute();
+    /** @return array{label: string, url: string, icon: string}|null */
+    public function button(string $resource, Model $record): ?array
+    {
+        $link = $this->recordLinks($resource, $record)[0] ?? null;
+        $name = Str::limit(OpenPage::plain($resource::getRecordTitle($record)), 32);
 
-            if ($title === null || ! Schema::hasColumn($table, $title)) {
-                continue;
-            }
-
-            foreach ($resource::getEloquentQuery()->latest((new $model)->getKeyName())->limit(300)->get() as $record) {
-                $name = OpenPage::plain($record->getAttribute($title));
-                $isNew = $since !== null && $record->getAttribute('created_at') >= $since;
-                $position = mb_strlen($name) > 3 ? mb_stripos($text, $name) : false;
-
-                if (! $isNew && $position === false) {
-                    continue;
-                }
-
-                $link = $this->recordLinks($resource, $record)[0] ?? null;
-
-                if ($link !== null) {
-                    $link['label'] = Str::limit($name, 32) ?: $link['label'];
-                    $position === false ? $new[] = $link : $named[] = [...$link, 'at' => $position];
-                }
-            }
-        }
-
-        // Records can also be created by something else at the same moment: what the answer names comes first.
-        return ($named === [] ? collect($new) : collect($named)->sortBy('at')->map(fn (array $link): array => array_diff_key($link, ['at' => true])))
-            ->unique('url')->take($limit)->values()->all();
+        // With what it is: a client and its project often have the same name.
+        return $link === null ? null : ['label' => $name === '' ? $link['label'] : Str::ucfirst($resource::getModelLabel()).': '.$name, 'url' => $link['url'], 'icon' => $link['icon']];
     }
 }

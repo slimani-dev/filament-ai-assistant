@@ -25,7 +25,7 @@ use Slimani\Assistant\Support\TextDiff;
  */
 class PageTools
 {
-    private readonly ?OpenPage $page;
+    private ?OpenPage $page;
 
     public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources)
     {
@@ -33,21 +33,162 @@ class PageTools
     }
 
     /** @return array<string, mixed> */
-    public function read(int $rows = 30, int $skip = 0): array
+    public function read(int $rows = 30, int $skip = 0, ?string $part = null): array
     {
-        $page = $this->page;
+        $page = $this->page?->part($part);
 
         if ($page === null) {
-            return ['error' => 'No page he allows you to read is open.'];
+            return ['error' => $this->page === null ? 'No page he allows you to read is open.' : "The page has no part “{$part}”.", 'parts' => $this->page?->parts()->keys()->all()];
         }
 
         $this->session->push(Reply::make()->step(__('Read :page', ['page' => $page->title()])));
 
-        return ['title' => $page->title()] + match (true) {
-            $page->hasTable() => $this->table($page, min(100, max(1, $rows)), max(0, $skip)),
+        return $this->describe($page, min(100, max(1, $rows)), max(0, $skip), withParts: blank($part));
+    }
+
+    /** The open page in short, for the assistant to know from the start. @return array<string, mixed>|null */
+    public function overview(): ?array
+    {
+        return $this->page === null ? null : $this->describe($this->page, 12, 0);
+    }
+
+    /** @return array<string, mixed> */
+    private function describe(OpenPage $page, int $rows, int $skip, bool $withParts = true): array
+    {
+        $controls = $page->controls()->map(fn (array $control): array => array_filter(['now' => $control['current'] ?? null, 'options' => $control['options'] ?? null]) ?: ['now' => 'not set'])->all();
+
+        return ['title' => $page->title()] + array_filter(['controls' => $controls]) + ($page->figures() ?? match (true) {
+            $page->hasTable() => $this->table($page, $rows, $skip),
             $page->hasForm() => $this->form($page),
             default => ['kind' => 'record', 'fields' => $page->entries(), 'empty' => $page->emptyEntries()],
+        }) + ($withParts ? array_filter(['parts' => $page->parts()->map(fn (OpenPage $part): array => $this->describe($part, min($rows, 10), 0, false))->all()]) : []);
+    }
+
+    /**
+     * Search, filters, order, tabs and periods of the page, or of a chart or table on it.
+     *
+     * @param  list<array{part?: ?string, control: string, value: ?string}>  $changes
+     * @return array<string, mixed>
+     */
+    public function changeView(array $changes): array
+    {
+        $done = $problems = $parts = [];
+        $how = 'done';
+
+        foreach ($changes as $change) {
+            $part = $this->page?->part($change['part'] ?? null);
+
+            if ($part === null) {
+                $problems[] = 'No part “'.($change['part'] ?? '').'”. There is: '.($this->page?->parts()->keys()->implode(', ') ?: 'nothing').'.';
+
+                continue;
+            }
+
+            if (! $this->page->shows($part)) {
+                $problems[] = "“{$part->title()}” is not loaded on his screen. Change the section to it first; you can already read it with read_page.";
+
+                continue;
+            }
+
+            [$set, $problem] = $part->change($change['control'], (string) ($change['value'] ?? ''));
+
+            if ($problem !== null) {
+                $problems[] = $problem;
+
+                continue;
+            }
+
+            // One at a time: a tab can bring other filters.
+            $how = $this->session->act([['type' => 'set', 'component' => $part->component->getId(), 'path' => $this->page->path(), ...['key' => $set['path'], 'value' => $set['value'], 'call' => $set['call']]]]);
+            $this->session->push(Reply::make()->step(__('Changed :control in :page', ['control' => $change['control'], 'page' => $part->title()])));
+            $done[] = $change['control'];
+            $parts[] = $change['part'] ?? null;
+            $this->page = $this->session->page();
+        }
+
+        // Only the part that changed, when it is just one.
+        $only = count(array_unique($parts)) === 1 && filled($parts[0]) ? $this->page?->part($parts[0]) : null;
+
+        return array_filter(['changed' => $done, 'problems' => $problems]) + match (true) {
+            $done === [] => [],
+            $how === 'done' => ['page_now' => $only === null ? $this->overview() : $this->describe($only, 15, 0, false)],
+            default => self::pending($how),
         };
+    }
+
+    /**
+     * Another page, read without opening it.
+     *
+     * @return array<string, mixed>
+     */
+    public function lookUp(string $page, ?string $record = null, ?string $search = null, int $rows = 20): array
+    {
+        [$resource, $found, $error] = $this->locate($page, $record);
+
+        if ($error !== null) {
+            return $error;
+        }
+
+        $read = rescue(fn (): ?OpenPage => OpenPage::visit($resource, $found), report: false);
+
+        if ($read === null) {
+            return ['error' => 'He may not read this, or it is locked.'];
+        }
+
+        if ($found === null && filled($search)) {
+            $read->component->tableSearch = $search;
+        }
+
+        $this->session->push(Reply::make()->step(__('Read :page', ['page' => $read->title()])));
+
+        return $this->describe($read, min(100, max(1, $rows)), 0);
+    }
+
+    /**
+     * @param  list<array{page: string, record?: ?string}>  $items
+     * @return array<string, mixed>
+     */
+    public function buttons(array $items): array
+    {
+        $links = $problems = [];
+
+        foreach (array_slice($items, 0, 4) as $item) {
+            [$resource, $record, $error] = $this->locate($item['page'], $item['record'] ?? null);
+            $link = $error !== null ? null : ($record === null ? $this->resources->listLink($resource) : $this->resources->button($resource, $record));
+            $link === null ? $problems[] = $error ?? 'He may not open this.' : $links[] = $link;
+        }
+
+        $this->session->push(Reply::make()->view($links));
+
+        return array_filter(['buttons_under_your_answer' => array_column($links, 'label'), 'problems' => $problems]);
+    }
+
+    /** @return array{0: ?class-string, 1: ?Model, 2: ?array<string, mixed>}  the resource, the record, or what is wrong */
+    private function locate(string $page, ?string $record): array
+    {
+        $resource = $this->resources->find($page);
+
+        if ($resource === null) {
+            return [null, null, ['error' => "No page called “{$page}”.", 'pages' => $this->resources->all()->map(fn (string $item): string => $item::getPluralModelLabel())->all()]];
+        }
+
+        if (blank($record)) {
+            return [$resource, null, null];
+        }
+
+        $found = $this->resources->records($resource, $record);
+
+        return $found->count() === 1 ? [$resource, $found->first(), null] : [$resource, null, $found->isEmpty()
+            ? ['error' => "Nothing matches “{$record}”."]
+            : ['error' => 'Several match. Ask him which one.', 'matches' => $found->map(fn (Model $item): array => ['id' => $item->getKey(), 'title' => OpenPage::plain($resource::getRecordTitle($item))])->values()->all()]];
+    }
+
+    /** @return array{note: string} */
+    private static function pending(string $how): array
+    {
+        return ['note' => $how === 'later'
+            ? 'It happens on his screen together with your answer. You cannot read the result.'
+            : 'His browser did not answer, so it may not have happened. Say so.'];
     }
 
     /**
@@ -100,9 +241,14 @@ class PageTools
         }
 
         [$reply, $done, $problems] = self::fillReply($this->page, $values);
+        $actions = $reply->actions;
+        $reply->actions = [];
         $this->session->push($reply);
+        $how = $actions === [] ? 'done' : $this->session->act($actions);
+        $this->page = $this->session->page();
 
-        return ['filled' => $done, 'problems' => $problems, 'note' => 'He sees the filled fields. Nothing is saved: he checks and saves, unless he asked you to save.'];
+        return ['filled' => $done, 'problems' => $problems, 'note' => 'He sees the filled fields. Nothing is saved: he checks and saves, unless he asked you to save.']
+            + ($how === 'done' ? ['still_missing' => $this->page?->hasForm() ? $this->page->missingFields()->map(fn (Field $field): string => OpenPage::plain($field->getLabel()))->values()->all() : []] : ['screen' => self::pending($how)['note']]);
     }
 
     /**
@@ -188,39 +334,28 @@ class PageTools
      */
     public function open(string $page, ?string $record = null, ?string $mode = null, array $values = []): array
     {
-        $resource = $this->resources->find($page);
+        [$resource, $found, $error] = $this->locate($page, $mode === 'create' ? null : $record);
 
-        if ($resource === null) {
-            return ['error' => "No page called “{$page}”.", 'pages' => $this->resources->all()->map(fn (string $item): string => $item::getPluralModelLabel())->all()];
+        if ($error !== null) {
+            return $error;
         }
 
         if ($mode === 'create') {
-            if (! $resource::hasPage('create') || ! $resource::canCreate()) {
-                return ['error' => 'He cannot create this from a page.'];
-            }
-
-            return $this->goTo($resource::getUrl('create'), __('New :item', ['item' => $resource::getModelLabel()]), $values);
+            return $resource::hasPage('create') && $resource::canCreate()
+                ? $this->goTo($resource::getUrl('create'), __('New :item', ['item' => $resource::getModelLabel()]), $values)
+                : ['error' => 'He cannot create this from a page.'];
         }
 
-        if (blank($record)) {
+        if ($found === null) {
             return $this->goTo($resource::getUrl(), OpenPage::plain($resource::getPluralModelLabel()));
         }
 
-        $found = $this->resources->records($resource, $record);
-
-        if ($found->count() !== 1) {
-            return $found->isEmpty()
-                ? ['error' => "Nothing matches “{$record}”."]
-                : ['error' => 'Several match. Ask him which one.', 'matches' => $found->map(fn (Model $item): array => ['id' => $item->getKey(), 'title' => OpenPage::plain($resource::getRecordTitle($item))])->values()->all()];
-        }
-
-        $wanted = $mode === 'edit' || $values !== [] ? 'edit' : 'view';
-        $links = collect($this->resources->recordLinks($resource, $found->first()))->keyBy('page');
-        $link = $links->get($wanted) ?? $links->first();
+        $links = collect($this->resources->recordLinks($resource, $found))->keyBy('page');
+        $link = $links->get($mode === 'edit' || $values !== [] ? 'edit' : 'view') ?? $links->first();
 
         return $link === null
             ? ['error' => 'He may not open this record.']
-            : $this->goTo($link['url'], OpenPage::plain($resource::getRecordTitle($found->first())), $values);
+            : $this->goTo($link['url'], OpenPage::plain($resource::getRecordTitle($found)), $values);
     }
 
     /** @return array<string, mixed> */
@@ -248,7 +383,7 @@ class PageTools
             return Reply::make(__('Saved.'))->view($resource ? [$resources->listLink($resource)] : []);
         }
 
-        $facts = collect($page->entries())->whenEmpty(fn () => $page->fields()
+        $facts = collect($page->entries(200))->whenEmpty(fn () => $page->fields()
             ->map(fn (Field $field): array => ['label' => OpenPage::plain($field->getLabel()), 'value' => $page->fieldValue($field)])
             ->filter(fn (array $fact): bool => filled($fact['value']))->values());
         $title = OpenPage::plain($resource::getRecordTitle($record));
@@ -263,10 +398,19 @@ class PageTools
     /** @return array<string, mixed> */
     private function goTo(string $url, string $label, array $values = []): array
     {
-        $this->session->push(Reply::make()->step(__('Opened :page', ['page' => $label]))->open($url, $values)
+        $this->session->push(Reply::make()->step(__('Opened :page', ['page' => $label]))
             ->view([['label' => $label, 'url' => $url, 'icon' => 'heroicon-o-arrow-top-right-on-square']]));
 
-        return ['note' => "“{$label}” opens beside the chat".($values === [] ? '.' : ' and the fields are filled in; he then sees which ones worked. Nothing is saved yet.')];
+        // Filled in with the answer when the browser cannot be waited for.
+        $how = $this->session->act(Reply::make()->open($url, config('queue.default') === 'sync' ? $values : [])->actions);
+
+        if ($how !== 'done') {
+            return ['opened' => $label] + self::pending($how);
+        }
+
+        $this->page = $this->session->page();
+
+        return ['opened' => $label] + ($values === [] ? ['page_now' => $this->overview()] : $this->fill($values));
     }
 
     /** @return array<string, mixed> */
@@ -283,7 +427,7 @@ class PageTools
                 'id' => $record->getKey(),
                 ...$columns->mapWithKeys(fn (Column $column): array => [OpenPage::plain($column->getLabel()) => Str::limit($page->cell($column, $record), 160)])->filter(filled(...))->all(),
             ])->all(),
-            'note' => 'With his search and filters. An absent column is empty. For counts and totals use show_table_summary, do not add up rows yourself.',
+            'kind_note' => 'With his search and filters. An absent column is empty. For counts and totals use show_table_summary, do not add up rows yourself.',
         ];
     }
 

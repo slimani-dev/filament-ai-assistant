@@ -31,8 +31,11 @@ class AssistantPanel extends Component
         $this->current = (string) array_key_first($this->conversations());
     }
 
-    /** @param  list<string>  $selected  keys of the ticked table rows */
-    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null): void
+    /**
+     * @param  list<string>  $selected  keys of the ticked table rows
+     * @param  list<string>  $around  the state of the widgets and tables inside the page
+     */
+    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = []): void
     {
         $message = mb_substr(trim($message), 0, 4000);
 
@@ -42,7 +45,7 @@ class AssistantPanel extends Component
 
         $reply = AssistantPlugin::get()->getEngine()->reply(
             $message,
-            fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url),
+            fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around)),
         );
 
         $this->add($reply, $message);
@@ -101,7 +104,16 @@ class AssistantPanel extends Component
         $conversations = $this->conversations();
 
         foreach ($conversations[$this->current]['messages'] ?? [] as $index => $message) {
-            if (($message['pending'] ?? null) === null || ! $engine instanceof Deferred || ! $reply = $engine->check($message['pending'])) {
+            if (($message['pending'] ?? null) === null || ! $engine instanceof Deferred) {
+                continue;
+            }
+
+            if (! $reply = $engine->check($message['pending'])) {
+                // It wants something done on the page before it goes on.
+                if ($now = PageSession::find($message['pending'])?->takeActions()) {
+                    $this->dispatch('sla-act', token: $message['pending'], id: $now['id'], actions: $now['actions']);
+                }
+
                 continue;
             }
 
@@ -112,6 +124,24 @@ class AssistantPanel extends Component
             $this->store($conversations);
             $this->dispatch('sla-answered', actions: $reply->actions);
         }
+    }
+
+    /**
+     * The browser did what the assistant asked for in the middle of its answer.
+     *
+     * @param  list<string>  $selected
+     * @param  list<string>  $around
+     */
+    public function acted(string $token, string $id, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = []): void
+    {
+        $waiting = collect($this->conversations())->flatMap(fn (array $conversation): array => array_column($conversation['messages'], 'pending'));
+
+        // Only for an answer of this user.
+        if ($waiting->contains($token)) {
+            PageSession::find($token)?->done($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around));
+        }
+
+        $this->skipRender();
     }
 
     public function decide(string $token, bool $approved): void

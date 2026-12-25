@@ -2,6 +2,7 @@
 
 namespace Slimani\Assistant\Support;
 
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field;
@@ -32,7 +33,7 @@ class FieldValue
         return match (true) {
             $field instanceof Select, $field instanceof Radio, $field instanceof ToggleButtons => self::option($field, $typed, $label),
             $field instanceof DateTimePicker => self::date($field, $typed, $label),
-            $field instanceof Toggle => [in_array(mb_strtolower($typed), ['yes', 'on', 'true', '1', 'oui', 'نعم'], true), null],
+            $field instanceof Toggle, $field instanceof Checkbox => [in_array(mb_strtolower($typed), ['yes', 'on', 'true', '1', 'oui', 'نعم'], true), null],
             $field instanceof TextInput && $field->isNumeric() => is_numeric($number = str_replace([' ', ','], ['', '.'], $typed))
                 ? [$number + 0, null]
                 : [null, __(':field must be a number.', ['field' => $label])],

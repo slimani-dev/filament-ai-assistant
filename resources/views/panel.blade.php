@@ -1,4 +1,4 @@
-<div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)"
+<div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)" x-on:sla-act.window="act($event.detail)"
     x-on:keydown.escape.window="if (menu) menu = false; else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
         x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')">

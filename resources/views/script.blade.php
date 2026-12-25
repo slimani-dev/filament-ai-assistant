@@ -46,14 +46,17 @@
         selected() { return [...document.querySelectorAll('.fi-page .fi-ta-record-checkbox:checked')].map((box) => box.value); },
         async state(always = false) {
             const page = this.reading || always ? this.page() : null;
-            if (! page) return [null, []];
+            if (! page) return [null, [], []];
             // Send what was typed but not synced yet, so the server sees the form as it is now.
             if (JSON.stringify(page.__instance.ephemeral) !== JSON.stringify(page.__instance.canonical)) await page.$commit();
-            return [page.__instance.snapshotEncoded, this.selected()];
+            // The charts, figures and tables inside the page.
+            const around = [...document.querySelectorAll('.fi-page [wire\\:id]')].map((el) => Livewire.find(el.getAttribute('wire:id'))?.__instance)
+                .filter((part) => part && part.id !== page.__instance.id).slice(0, 15).map((part) => part.snapshotEncoded);
+            return [page.__instance.snapshotEncoded, this.selected(), around];
         },
         async look() {
             if (! this.open) return;
-            this.context = await $wire.look(...await this.state());
+            this.context = await $wire.look(...(await this.state()).slice(0, 2));
         },
         lookSoon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.busy || this.look(), 400); },
         async arrived() {
@@ -85,11 +88,18 @@
             this.draft = '';
             this.$nextTick(() => { this.$refs.prompt.style.height = 'auto'; this.down(); });
             try {
-                await $wire.ask(text, ...await this.state(), location.href);
+                const [snapshot, selected, around] = await this.state();
+                await $wire.ask(text, snapshot, selected, location.href, around);
             } finally {
                 this.busy = false;
                 this.sent = '';
             }
+        },
+        // In the middle of an answer: do it, then show the assistant how the page looks now.
+        async act({ token, id, actions }) {
+            for (const action of actions) await this.run(action);
+            const [snapshot, selected, around] = await this.state();
+            await $wire.acted(token, id, snapshot, selected, location.href, around);
         },
         async answered(actions) {
             for (const action of actions ?? []) await this.run(action);
@@ -105,17 +115,50 @@
             }
             // On a phone the panel covers the page: step aside to show the result.
             if (window.innerWidth < 1024 && this.open) this.toggle();
-            if (action.type === 'open') this.go(action);
+            if (action.type === 'open') await this.go(action);
+            if (action.type === 'set') await this.change(action);
             if (action.type === 'fill') for (const field of action.fields) await this.set(field.path, field.value);
             if (action.type === 'submit') await this.submit(action);
         },
-        go(action) {
+        async go(action) {
             this.wide = false;
-            if (action.fill.length) this.then = async () => {
-                const [snapshot] = await this.state(true);
-                for (const step of await $wire.fillOpened(action.fill, snapshot, location.href)) await this.run(step);
-            };
-            Livewire.navigate(action.url);
+            if (this.elsewhere(action.url)) {
+                await new Promise((arrived) => {
+                    this.then = arrived;
+                    setTimeout(arrived, 8000);
+                    Livewire.navigate(action.url);
+                });
+                // Charts and tables that load after the page.
+                await new Promise((done) => setTimeout(done, 500));
+            }
+            if (! action.fill.length) return;
+            const [snapshot] = await this.state(true);
+            for (const step of await $wire.fillOpened(action.fill, snapshot, location.href)) await this.run(step);
+        },
+        // A filter, a search, an order, a tab or a period.
+        async change(action) {
+            const part = Livewire.find(action.component);
+            if (! part) return;
+            await part.$set(action.key, action.value);
+            if (action.call) await part[action.call]();
+            // A tab brings another table with it.
+            await new Promise((done) => setTimeout(done, 400));
+            // The section below a record is in the page itself: show its table.
+            const el = action.key === 'activeRelationManager'
+                ? [...document.querySelectorAll('.fi-page [wire\\:id]')].pop()
+                : document.querySelector(`[wire\\:id="${action.component}"]`);
+            if (! el || el.querySelector('.fi-page')) return;
+            const waiting = () => Livewire.find(el.getAttribute('wire:id'))?.__instance.snapshot.memo.lazyLoaded === false;
+            const loads = waiting();
+            el.scrollIntoView({ block: 'nearest', behavior: loads ? 'instant' : 'smooth' });
+            // It loads when it comes into view, and pictures above it can still push it down.
+            for (let i = 0; i < 20 && waiting(); i++) {
+                await new Promise((done) => setTimeout(done, 200));
+                el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+            }
+            if (loads) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+            el.classList.add('sla-filled');
+            setTimeout(() => el.classList.remove('sla-filled'), 2200);
         },
         async submit(action) {
             const page = this.page(), from = location.href;
@@ -155,7 +198,9 @@
             // Never over something typed and not saved.
             if (page && this.clean !== 'null' && this.values(page) !== this.clean) return;
             await Promise.all([...document.querySelectorAll('.fi-page')].flatMap((el) => [el.closest('[wire\\:id]'), ...el.querySelectorAll('[wire\\:id]')])
-                .filter((el, i, all) => el && all.indexOf(el) === i).map((el) => Livewire.find(el.getAttribute('wire:id')).$refresh()));
+                .filter((el, i, all) => el && all.indexOf(el) === i).map((el) => Livewire.find(el.getAttribute('wire:id')))
+                // What is further down and not loaded yet will be fresh anyway.
+                .filter((part) => part && part.__instance.snapshot.memo.lazyLoaded !== false).map((part) => part.$refresh()));
         },
     });
 </script>

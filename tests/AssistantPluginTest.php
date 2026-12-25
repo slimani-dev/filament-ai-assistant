@@ -5,17 +5,24 @@ use App\Ai\MessageLanguage;
 use App\Ai\PanelEngine;
 use App\Filament\Resources\Notes\Pages\EditNote;
 use App\Filament\Resources\Notes\Pages\ViewNote;
+use App\Filament\Resources\Projects\Pages\ViewProject;
 use App\Filament\Resources\Tasks\Pages\CreateTask;
 use App\Filament\Resources\Tasks\Pages\ListTasks;
 use App\Filament\Resources\Tasks\Pages\ViewTask;
 use App\Filament\Resources\Tasks\TaskResource;
+use App\Filament\Widgets\ProjectTrafficBreakdown;
+use App\Filament\Widgets\ProjectTrafficStats;
+use App\Filament\Widgets\ProjectTrafficTrend;
 use App\Models\AssistantRequest;
+use App\Models\Company;
 use App\Models\CompanyNote;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
 use Filament\Facades\Filament;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Livewire\Features\SupportTesting\Testable;
@@ -176,11 +183,98 @@ it('shows what was saved, with only the buttons this user may use', function () 
         ]);
 });
 
-it('gives buttons for what an answer names', function () {
-    $old = Project::factory()->create(['name' => 'Harbour site', 'created_at' => now()->subDay()]);
-    Task::factory()->create(['title' => 'Call bank', 'project_id' => $old->id]);
+it('gives buttons for what was just created, never for a name in the answer', function () {
+    $old = Project::factory()->create(['name' => 'DOES', 'created_at' => now()->subDay()]);
+    Company::query()->update(['created_at' => now()->subDay()]);
+    Assistant::fake(['Which note? For example DOES.']);
+    Livewire::test(AssistantPanel::class)->call('ask', 'read the note')->call('poll')->assertSee('Which note?')->assertDontSee('sla-view', false);
 
-    expect(array_column((new Resources)->mentioned('Added “Call bank” to Harbour site.', now()->subMinute()), 'label'))->toBe(['Call bank', 'Harbour site']);
+    Task::factory()->create(['title' => 'Call bank', 'project_id' => $old->id]);
+    expect(array_column((new Resources)->created(now()->subMinute()), 'label'))->toBe(['Task: Call bank']);
+});
+
+it('sees the charts and tables of the page and changes their view', function () {
+    $project = Project::factory()->create(['name' => 'Harbour site', 'notes' => str_repeat('Long note. ', 60).'The end.']);
+    Task::factory()->create(['title' => 'Call bank', 'project_id' => $project->id]);
+    $view = fn (string $class, array $with = []): string => json_encode(Livewire::test($class, $with)->snapshot);
+    $session = PageSession::start('1', $view(ViewProject::class, ['record' => $project->getRouteKey()]), [], 'https://site.test/admin/projects/harbour', [
+        $view(ProjectTrafficTrend::class, ['record' => $project]), $view(ProjectTrafficStats::class, ['record' => $project]), $view(ProjectTrafficBreakdown::class, ['record' => $project]), 'nonsense',
+    ]);
+    $page = (new PageTools($session))->overview();
+
+    expect(collect($page['fields'])->pluck('value')->implode(' '))->toContain('The end.')
+        ->and($page['parts'])->toHaveKeys(['Daily views', 'Traffic'])
+        ->and($page['parts']['Daily views']['controls']['filter'])->toBe(['now' => 'Last 30 days', 'options' => ['Last 7 days', 'Last 30 days', 'Last 90 days', 'Last 12 months']])
+        ->and($page['parts']['Daily views']['chart'][0]['points'])->toBe(30)
+        ->and($page['parts']['Traffic']['figures'][0])->toStartWith('Views: 0')
+        ->and($page['controls']['section']['options'])->toContain('Invoices')
+        ->and($page['parts']['Tasks']['rows'][0]['Title'])->toBe('Call bank')
+        ->and($page['parts'])->not->toHaveKey('Invoices')
+        ->and((new PageTools($session))->read(part: 'Invoices')['rows_total'])->toBe(0);
+
+    $result = (new PageTools($session))->changeView([['part' => 'daily views', 'control' => 'filter', 'value' => 'last 90 days'], ['control' => 'section', 'value' => 'invoices'], ['part' => 'Daily views', 'control' => 'filter', 'value' => 'forever']]);
+    $actions = $session->pull()->actions;
+
+    expect($result['changed'])->toBe(['filter', 'section'])->and($result['problems'][0])->toContain('Last 12 months')
+        ->and($actions[0])->toMatchArray(['type' => 'set', 'key' => 'filter', 'value' => '90', 'path' => '/admin/projects/harbour'])
+        ->and($actions[1]['key'])->toBe('activeRelationManager');
+});
+
+it('filters, sorts and searches a table by the names on the screen', function () {
+    $session = openOn(Livewire::test(ListTasks::class));
+    $tools = new PageTools($session);
+    $filters = collect($tools->overview()['controls']);
+    $result = $tools->changeView([['control' => 'Priority', 'value' => 'High'], ['control' => 'search', 'value' => 'bank'], ['control' => 'sort', 'value' => 'Title desc']]);
+    $actions = collect($session->pull()->actions);
+
+    expect($filters->keys()->all())->toContain('search', 'sort', 'Priority')->and($result)->not->toHaveKey('problems')
+        ->and($actions->pluck('value')->all())->toBe([['high'], 'bank', 'title:desc']);
+
+    // The same names really filter the table.
+    Task::factory()->create(['title' => 'Call bank', 'priority' => 'high']);
+    Task::factory()->create(['title' => 'Paint wall', 'priority' => 'low']);
+    $table = Livewire::test(ListTasks::class)->set($actions[0]['key'], $actions[0]['value']);
+    $actions[0]['call'] === null ?: $table->call($actions[0]['call']);
+    expect((new PageTools(openOn($table)))->read()['rows_total'])->toBe(1);
+});
+
+it('works the page in the middle of an answer and reads the result', function () {
+    config(['queue.default' => 'database']);
+    Task::factory()->create(['title' => 'Call bank']);
+    Task::factory()->create(['title' => 'Paint wall']);
+    $session = openOn(Livewire::test(ListTasks::class));
+
+    // The browser, answering at once.
+    Event::listen(KeyWritten::class, function (KeyWritten $event) use ($session): void {
+        if (str_ends_with($event->key, '.live')) {
+            $todo = $session->takeActions();
+            $session->done($todo['id'], json_encode(Livewire::test(ListTasks::class)->set($todo['actions'][0]['key'], $todo['actions'][0]['value'])->snapshot), [], 'https://site.test/admin/tasks', []);
+        }
+    });
+
+    $result = (new PageTools($session))->changeView([['control' => 'search', 'value' => 'bank']]);
+
+    expect($result['page_now']['rows_total'])->toBe(1)->and($result['page_now']['controls']['search']['now'])->toBe('bank')->and($session->pull()->actions)->toBe([]);
+});
+
+it('makes the changes in the order they were asked', function () {
+    Assistant::fake([new ToolCall('c1', 'change_view', ['changes' => [['control' => 'search', 'value' => 'bank'], ['part' => 'Tasks', 'control' => 'sort', 'value' => 'Title desc']]]), 'Done.']);
+    $panel = Livewire::test(AssistantPanel::class)->call('ask', 'find bank', json_encode(Livewire::test(ListTasks::class)->snapshot), [], 'https://site.test/admin/tasks')->call('poll');
+
+    $panel->assertDispatched('sla-answered', fn (string $event, array $data): bool => array_column($data['actions'], 'key') === ['tableSearch', 'tableSort']);
+});
+
+it('reads any other page without opening it, but no secrets', function () {
+    $task = Task::factory()->create(['title' => 'Call bank']);
+    Task::factory()->create(['title' => 'Paint wall']);
+    $note = CompanyNote::factory()->create(['title' => 'Hosting', 'blocks' => [['type' => 'secret', 'data' => ['label' => 'Key', 'value' => 'sk-very-secret']]]]);
+    $session = openOn(Livewire::test(ListTasks::class));
+    $tools = new PageTools($session);
+
+    expect($tools->lookUp('tasks', search: 'bank')['rows'][0]['Title'])->toBe('Call bank')
+        ->and(collect($tools->lookUp('tasks', 'Call bank')['fields'])->pluck('value')->all())->toContain('Call bank')
+        ->and(json_encode([$tools->lookUp('notes', (string) $note->id), $tools->lookUp('notes')]))->toContain('Hosting')->not->toContain('sk-very')
+        ->and($tools->buttons([['page' => 'tasks', 'record' => (string) $task->id]])['buttons_under_your_answer'])->toBe(['Task: Call bank']);
 });
 
 it('has every text in French and Arabic', function (string $locale) {

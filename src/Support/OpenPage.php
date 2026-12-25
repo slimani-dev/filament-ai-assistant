@@ -4,23 +4,32 @@ namespace Slimani\Assistant\Support;
 
 use Filament\Forms\Components\Builder as BuilderField;
 use Filament\Forms\Components\Builder\Block;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Infolists\Components\Entry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\Page as ResourcePage;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Resources\RelationManagers\RelationGroup;
+use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Schemas\Schema;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Contracts\HasTable;
+use Filament\Widgets\ChartWidget;
+use Filament\Widgets\StatsOverviewWidget;
+use Filament\Widgets\Widget;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -28,6 +37,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Livewire\Component;
+use Livewire\Livewire;
 use Livewire\Mechanisms\HandleComponents\HandleComponents;
 
 use function Livewire\trigger;
@@ -38,11 +48,19 @@ use function Livewire\trigger;
  */
 class OpenPage
 {
-    /** @param  list<string>  $selected */
-    private function __construct(public readonly Component $component, private readonly array $selected, private readonly ?string $url = null) {}
+    private const string SECRET = '/password|secret|token|credential|api_?key/i';
 
-    /** @param  list<string>  $selected  keys of the ticked table rows */
-    public static function fromSnapshot(?string $snapshot, array $selected = [], ?string $url = null): ?self
+    /**
+     * @param  list<string>  $selected
+     * @param  list<string>  $around
+     */
+    private function __construct(public readonly Component $component, private readonly array $selected, private readonly ?string $url = null, private readonly array $around = []) {}
+
+    /**
+     * @param  list<string>  $selected  keys of the ticked table rows
+     * @param  list<string>  $around  the state of the widgets and tables inside the page
+     */
+    public static function fromSnapshot(?string $snapshot, array $selected = [], ?string $url = null, array $around = []): ?self
     {
         $state = json_decode((string) $snapshot, true);
 
@@ -50,18 +68,31 @@ class OpenPage
             return null;
         }
 
+        // Not loaded yet: there is nothing to read.
+        if (($state['memo']['lazyLoaded'] ?? true) === false) {
+            return null;
+        }
+
         [$component, $context] = app(HandleComponents::class)->fromSnapshot($state);
         trigger('hydrate', $component, $state['memo'], $context);
 
-        $page = new self($component, $selected, $url);
+        $page = new self($component, $selected, $url, $around);
 
         return $page->isAllowed() ? $page : null;
     }
 
     private function isAllowed(): bool
     {
+        if ($this->component instanceof RelationManager) {
+            return $this->component::canViewForRecord($this->component->getOwnerRecord(), $this->component->getPageClass());
+        }
+
+        if ($this->component instanceof Widget) {
+            return $this->component::canView();
+        }
+
         if (! $this->component instanceof ResourcePage) {
-            return true;
+            return ! method_exists($this->component, 'canAccess') || $this->component::canAccess();
         }
 
         $resource = $this->component::getResource();
@@ -76,9 +107,15 @@ class OpenPage
 
     public function title(): string
     {
-        $title = method_exists($this->component, 'getTitle') ? $this->component->getTitle() : class_basename($this->component);
+        $component = $this->component;
 
-        return self::plain($title);
+        return self::plain(match (true) {
+            $component instanceof RelationManager => $component::getTitle($component->getOwnerRecord(), $component->getPageClass()),
+            $component instanceof HasTable && $component instanceof Widget => $component->getTable()->getHeading(),
+            $component instanceof Widget => method_exists($component, 'getHeading') ? self::ask($component, 'getHeading') : null,
+            method_exists($component, 'getTitle') => $component->getTitle(),
+            default => null,
+        }) ?: Str::headline(class_basename($component));
     }
 
     /** Where the page is, so nothing is filled in on another one. */
@@ -122,6 +159,252 @@ class OpenPage
             $this->component instanceof EditRecord => 'save',
             default => null,
         };
+    }
+
+    /**
+     * A page of a resource read without opening it, as this user would see it.
+     *
+     * @param  class-string  $resource
+     */
+    public static function visit(string $resource, ?Model $record = null): ?self
+    {
+        $name = match (true) {
+            $record === null => 'index',
+            $resource::hasPage('view') && $resource::canView($record) => 'view',
+            $resource::hasPage('edit') && $resource::canEdit($record) => 'edit',
+            default => null,
+        };
+
+        if ($name === null || ! $resource::hasPage($name)) {
+            return null;
+        }
+
+        $html = Livewire::mount($resource::getPages()[$name]->getPage(), $record === null ? [] : ['record' => $record->{$resource::getRecordRouteKeyName() ?? $record->getRouteKeyName()}]);
+        preg_match_all('/wire:snapshot="([^"]*)"/', $html, $found);
+        $states = array_map(fn (string $state): string => html_entity_decode($state, ENT_QUOTES), $found[1]);
+
+        return self::fromSnapshot($states[0] ?? null, around: array_slice($states, 1));
+    }
+
+    // --- What is around the main content -----------------------------------------------------
+
+    /** @return Collection<string, self>  the charts, figures and tables of the page, by title */
+    public function parts(): Collection
+    {
+        $parts = collect();
+
+        foreach ($this->around as $snapshot) {
+            $part = rescue(fn (): ?self => self::fromSnapshot($snapshot, url: $this->url), report: false);
+
+            if ($part !== null && ($part->component instanceof Widget || $part->hasTable())) {
+                $title = $part->title();
+                $parts[$parts->has($title) ? $title.' '.($parts->count() + 1) : $title] = $part;
+            }
+        }
+
+        // Tables below a record load late in the browser: read them here. Of the open page only the section he sees.
+        $sections = $this->sections();
+        $active = $this->component->activeRelationManager ?? null;
+
+        foreach ($this->url === null ? $sections : $sections->filter(fn (array $section): bool => $section['tab'] === (string) $active) as $section) {
+            if (! $parts->has($section['title']) && $part = $this->section($section)) {
+                $parts[$section['title']] = $part;
+            }
+        }
+
+        return $parts;
+    }
+
+    /** @return Collection<int, array{tab: string, title: string, class: class-string}>  the tables below a record */
+    private function sections(): Collection
+    {
+        if (! method_exists($this->component, 'getCachedRelationManagers') || $this->record() === null) {
+            return collect();
+        }
+
+        return collect($this->component->getCachedRelationManagers())->flatMap(fn ($manager, $tab): array => array_map(function ($manager) use ($tab): array {
+            $class = self::ask($this->component, 'normalizeRelationManagerClass', $manager);
+
+            return ['tab' => (string) $tab, 'title' => self::plain($class::getTitle($this->record(), $this->component::class)), 'class' => $class];
+        }, $manager instanceof RelationGroup ? $manager->getManagers() : [$manager]))->values();
+    }
+
+    /** @param  array{class: class-string}  $section */
+    private function section(array $section): ?self
+    {
+        return rescue(function () use ($section): ?self {
+            $html = Livewire::mount($section['class'], ['ownerRecord' => $this->record(), 'pageClass' => $this->component::class]);
+
+            return preg_match('/wire:snapshot="([^"]*)"/', $html, $found) ? self::fromSnapshot(html_entity_decode($found[1], ENT_QUOTES), url: $this->url) : null;
+        }, report: false);
+    }
+
+    public function part(?string $title): ?self
+    {
+        if (blank($title) || mb_strtolower($title) === mb_strtolower($this->title())) {
+            return $this;
+        }
+
+        $part = self::match($this->parts()->map(fn (self $part, string $name): array => [$name, $part])->values(), $title, fn (array $item): array => [$item[0]]);
+        $section = $part === null ? self::match($this->sections(), $title, fn (array $section): array => [$section['title']]) : null;
+
+        return $part[1] ?? ($section === null ? null : $this->section($section));
+    }
+
+    /** Whether the browser has this part, so it can be changed there. */
+    public function shows(self $part): bool
+    {
+        return $part === $this || collect($this->around)->contains(fn (string $state): bool => (json_decode($state, true)['memo']['id'] ?? null) === $part->component->getId());
+    }
+
+    /** @return array<string, mixed>|null  the figures of a widget */
+    public function figures(): ?array
+    {
+        $widget = $this->component;
+
+        if (! $widget instanceof Widget || $this->hasTable()) {
+            return null;
+        }
+
+        $about = method_exists($widget, 'getDescription') ? self::plain(self::ask($widget, 'getDescription')) : '';
+
+        return array_filter(['about' => $about]) + match (true) {
+            $widget instanceof StatsOverviewWidget => ['figures' => array_map(fn ($stat): string => trim(self::plain($stat->getLabel()).': '.self::plain($stat->getValue()).' ('.self::plain($stat->getDescription()).')', ' ()'), self::ask($widget, 'getCachedStats'))],
+            $widget instanceof ChartWidget => ['chart' => $this->chart(self::ask($widget, 'getCachedData'))],
+            method_exists($widget, 'getViewData') => ['data' => self::harmless(self::ask($widget, 'getViewData'))],
+            default => [],
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return list<array<string, mixed>>
+     */
+    private function chart(array $data): array
+    {
+        return array_map(function (array $set) use ($data): array {
+            $values = collect($set['data'] ?? [])->filter(fn (mixed $value): bool => is_numeric($value));
+            $labels = $data['labels'] ?? [];
+
+            return [
+                'what' => self::plain($set['label'] ?? ''), 'points' => $values->count(), 'total' => $values->sum(), 'highest' => $values->max(),
+                'values' => $values->filter(fn ($value): bool => (float) $value !== 0.0)->take(100)->mapWithKeys(fn ($value, $key): array => [self::plain($labels[$key] ?? $key) => $value])->all(),
+                'note' => 'Points that are not listed are 0.',
+            ];
+        }, array_values($data['datasets'] ?? []));
+    }
+
+    /** Plain values only, without anything named like a secret. */
+    private static function harmless(mixed $data, int $depth = 0): mixed
+    {
+        if ($data instanceof Collection) {
+            $data = $data->all();
+        }
+
+        if (! is_array($data)) {
+            return is_scalar($data) || $data instanceof \BackedEnum || $data instanceof \DateTimeInterface ? Str::limit(self::plain($data), 200) : null;
+        }
+
+        return $depth > 3 ? null : collect($data)->take(30)
+            ->reject(fn ($value, $key): bool => preg_match(self::SECRET, (string) $key) === 1)
+            ->map(fn ($value) => self::harmless($value, $depth + 1))->filter(fn ($value): bool => filled($value))->all();
+    }
+
+    // --- What can be changed about the view: search, filters, order, tabs, periods -------------
+
+    /** @return Collection<string, array{current: ?string, options?: list<string>, path: string, field?: Field, keys?: array<array-key, string>, call?: string}> */
+    public function controls(): Collection
+    {
+        $component = $this->component;
+        $controls = collect();
+        $choice = fn (string $path, array $names, mixed $current): array => ['path' => $path, 'keys' => $names, 'options' => array_values($names), 'current' => $names[$current ?? ''] ?? null];
+
+        if (method_exists($component, 'getCachedTabs') && $tabs = $component->getCachedTabs()) {
+            $controls['tab'] = $choice('activeTab', array_map(fn ($tab): string => self::plain($tab->getLabel()), $tabs), $component->activeTab);
+        }
+
+        if (method_exists($component, 'getCachedRelationManagers') && count($managers = $component->getCachedRelationManagers()) > 1) {
+            $controls['section'] = $choice('activeRelationManager', array_map(fn ($manager): string => self::plain($manager instanceof RelationGroup
+                ? $manager->getLabel()
+                : self::ask($component, 'normalizeRelationManagerClass', $manager)::getTitle($component->getRecord(), $component::class)), $managers), $component->activeRelationManager);
+        }
+
+        if ($component instanceof ChartWidget && $filters = self::ask($component, 'getFilters')) {
+            $controls['filter'] = $choice('filter', array_map(self::plain(...), $filters), $component->filter);
+        }
+
+        if ($component instanceof HasTable) {
+            $table = $component->getTable();
+
+            if ($table->isSearchable()) {
+                $controls['search'] = ['path' => 'tableSearch', 'current' => $component->tableSearch ?: null];
+            }
+
+            $sortable = $this->columns()->filter(fn (Column $column): bool => $column->isSortable())->map(fn (Column $column): string => self::plain($column->getLabel()));
+
+            if ($sortable->isNotEmpty()) {
+                $names = $sortable->flatMap(fn (string $label, string $name): array => ["{$name}:asc" => "{$label} asc", "{$name}:desc" => "{$label} desc"])->all();
+                $controls['sort'] = $choice('tableSort', $names, $component->tableSort);
+            }
+
+            $controls = $controls->merge($this->filterControls($component->getTableFiltersForm(), $table->hasDeferredFilters() ? 'applyTableFilters' : null));
+        } elseif (! $component instanceof Widget && method_exists($component, 'getFiltersForm')) {
+            $controls = $controls->merge($this->filterControls($component->getFiltersForm(), null));
+        }
+
+        return $controls;
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private function filterControls(Schema $form, ?string $call): array
+    {
+        return collect($form->getFlatFields())->mapWithKeys(function (Field $field) use ($call): array {
+            $options = $field instanceof Select || $field instanceof Radio || $field instanceof ToggleButtons
+                ? collect($field->getOptions())->flatten()->map(self::plain(...))->take(30)->values()->all() : null;
+
+            return [self::plain($field->getLabel()) ?: $field->getName() => array_filter([
+                'path' => $field->getStatePath(), 'field' => $field, 'options' => $options, 'current' => $this->fieldValue($field) ?: null, 'call' => $call,
+            ])];
+        })->all();
+    }
+
+    /** @return array{0: ?array{path: string, value: mixed, call: ?string}, 1: ?string}  what to set, or why it cannot be set */
+    public function change(string $name, string $value): array
+    {
+        $controls = $this->controls();
+        $control = self::match($controls->map(fn (array $control, string $key): array => ['name' => $key] + $control)->values(), $name, fn (array $control): array => [$control['name']]);
+
+        if ($control === null) {
+            return [null, "“{$this->title()}” has no control “{$name}”. It has: ".($controls->keys()->implode(', ') ?: 'none').'.'];
+        }
+
+        $set = fn (mixed $value): array => [['path' => $control['path'], 'value' => $value, 'call' => $control['call'] ?? null], null];
+
+        if (isset($control['field'])) {
+            if (blank($value)) {
+                return $set($control['field'] instanceof Select && $control['field']->isMultiple() ? [] : null);
+            }
+
+            [$read, $problem] = FieldValue::read($control['field'], $value);
+
+            return $problem === null ? $set($read) : [null, $problem];
+        }
+
+        if (! isset($control['keys'])) {
+            return $set($value);
+        }
+
+        $option = self::match(collect($control['keys'])->map(fn (string $label, $key): array => ['key' => (string) $key, 'label' => $label])->values(), $value, fn (array $option): array => [$option['label'], $option['key']]);
+
+        return $option === null
+            ? [null, "“{$name}” has no “{$value}”. It has: ".implode(', ', $control['options']).'.']
+            : $set($option['key']);
+    }
+
+    /** Some of Filament's methods are only meant for the component itself. */
+    private static function ask(Component $component, string $method, mixed ...$arguments): mixed
+    {
+        return (fn () => $this->{$method}(...$arguments))->call($component);
     }
 
     // --- Tables ------------------------------------------------------------------------------
@@ -265,7 +548,7 @@ class OpenPage
         return match (true) {
             $field instanceof Select && ! $field->isMultiple() => blank($state) ? '' : self::plain($field->getOptionLabel()),
             $field instanceof Select => self::plain(implode(', ', $field->getOptionLabels())),
-            $field instanceof Toggle => $state ? __('Yes') : __('No'),
+            $field instanceof Toggle, $field instanceof Checkbox => $state ? __('Yes') : __('No'),
             $field instanceof RichEditor => Str::limit(self::plain($field->getState()), $limit),
             $field instanceof Repeater => __('Lines: :count', ['count' => count((array) $state)]),
             is_array($state) => __('Items: :count', ['count' => count(array_filter($state))]),
@@ -294,19 +577,19 @@ class OpenPage
     }
 
     /** @return list<array{label: string, value: string}> */
-    public function entries(): array
+    public function entries(int $limit = 3000): array
     {
         $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('infolist') : null;
 
         return collect($schema?->getFlatComponents() ?? [])
-            ->filter(fn ($entry): bool => $entry instanceof Entry && ! self::isNested($entry->getState()) && ! preg_match('/password|secret|token|credential/i', $entry->getName()))
-            ->map(function (Entry $entry): array {
+            ->filter(fn ($entry): bool => $entry instanceof Entry && ! self::isNested($entry->getState()) && ! preg_match(self::SECRET, $entry->getName()))
+            ->map(function (Entry $entry) use ($limit): array {
                 $state = $entry->getState();
                 $value = collect(is_iterable($state) ? $state : [$state])
                     ->map(fn ($item): string => self::plain($entry instanceof TextEntry ? $entry->formatState($item) : $item))
                     ->filter(filled(...))->implode(', ');
 
-                return ['label' => self::plain($entry->getLabel()), 'value' => Str::limit($value, 200)];
+                return ['label' => self::plain($entry->getLabel()), 'value' => Str::limit($value, $limit)];
             })
             ->filter(fn (array $entry): bool => filled($entry['label']) && filled($entry['value']))
             ->values()->all();
@@ -335,7 +618,7 @@ class OpenPage
     private static function isSecret(Field $field): bool
     {
         return ($field instanceof TextInput && $field->isPassword())
-            || preg_match('/password|secret|token|credential|api_?key/i', $field->getStatePath()) === 1;
+            || preg_match(self::SECRET, $field->getStatePath()) === 1;
     }
 
     public static function plain(mixed $value): string
