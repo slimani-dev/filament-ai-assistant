@@ -183,10 +183,10 @@
             // The section below a record is in the page itself: show its table.
             if (action.key === 'activeRelationManager' && action.value === '') return window.scrollTo({ top: 0, behavior: 'smooth' });
             const el = action.key === 'activeRelationManager'
-                ? [...document.querySelectorAll('.fi-page [wire\\:id]')].pop()
+                ? [...document.querySelectorAll('.fi-page [wire\\:id]')].pop() ?? document.querySelector('.fi-page .fi-sc-tabs')
                 : document.querySelector(`[wire\\:id="${action.component}"]`);
             if (! el || el.querySelector('.fi-page')) return;
-            const waiting = () => Livewire.find(el.getAttribute('wire:id'))?.__instance.snapshot.memo.lazyLoaded === false;
+            const waiting = () => el.hasAttribute('wire:id') && Livewire.find(el.getAttribute('wire:id'))?.__instance.snapshot.memo.lazyLoaded === false;
             const loads = waiting();
             el.scrollIntoView({ block: 'nearest', behavior: loads ? 'instant' : 'smooth' });
             // It loads when it comes into view, and pictures above it can still push it down.

@@ -327,8 +327,15 @@ class OpenPage
             $names = array_map(fn ($manager): string => self::plain($manager instanceof RelationGroup
                 ? $manager->getLabel()
                 : self::ask($component, 'normalizeRelationManagerClass', $manager)::getTitle($component->getRecord(), $component::class)), $managers);
-            $content = $component->hasCombinedRelationManagerTabsWithContent() ? ['' => self::plain($component->getContentTabLabel()) ?: 'Overview'] : [];
-            $controls['section'] = $choice('activeRelationManager', $content + $names, $component->activeRelationManager);
+
+            // The page can have tabs of its own beside these: keep them all, in the order he sees.
+            if ($component->hasCombinedRelationManagerTabsWithContent()) {
+                $tabs = array_filter($component->getTabComponents());
+                $names = array_replace($tabs, array_map(fn ($tab): string => self::plain($tab->getLabel()), $tabs), $names);
+                $names[''] = ($names[''] ?? '') ?: 'Overview';
+            }
+
+            $controls['section'] = $choice('activeRelationManager', $names, $component->activeRelationManager);
         }
 
         if ($component instanceof ChartWidget && $filters = self::ask($component, 'getFilters')) {
