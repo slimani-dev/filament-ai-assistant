@@ -216,7 +216,7 @@ it('sees the charts and tables of the page and changes their view', function () 
         ->and($page['parts']['Traffic']['figures'][0])->toStartWith('Views: 0')
         ->and($page['controls']['section']['options'])->toContain('Invoices')
         ->and($page['parts']['Tasks']['rows'][0]['Title'])->toBe('Call bank')
-        ->and($page['parts'])->not->toHaveKey('Invoices')
+        ->and($page['controls']['section'])->toMatchArray(['now' => 'Overview'])
         ->and((new PageTools($session))->read(part: 'Invoices')['rows_total'])->toBe(0);
 
     $result = (new PageTools($session))->changeView([['part' => 'daily views', 'control' => 'filter', 'value' => 'last 90 days'], ['control' => 'section', 'value' => 'invoices'], ['part' => 'Daily views', 'control' => 'filter', 'value' => 'forever']]);

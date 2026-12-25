@@ -181,6 +181,7 @@
             // A tab brings another table with it.
             await new Promise((done) => setTimeout(done, 400));
             // The section below a record is in the page itself: show its table.
+            if (action.key === 'activeRelationManager' && action.value === '') return window.scrollTo({ top: 0, behavior: 'smooth' });
             const el = action.key === 'activeRelationManager'
                 ? [...document.querySelectorAll('.fi-page [wire\\:id]')].pop()
                 : document.querySelector(`[wire\\:id="${action.component}"]`);

@@ -202,11 +202,11 @@ class OpenPage
             }
         }
 
-        // Tables below a record load late in the browser: read them here. Of the open page only the section he sees.
+        // Tables below a record load late in the browser: read them here. With one of them open, only that one.
         $sections = $this->sections();
         $active = $this->component->activeRelationManager ?? null;
 
-        foreach ($this->url === null ? $sections : $sections->filter(fn (array $section): bool => $section['tab'] === (string) $active) as $section) {
+        foreach ($this->url === null || blank($active) ? $sections : $sections->filter(fn (array $section): bool => $section['tab'] === (string) $active) as $section) {
             if (! $parts->has($section['title']) && $part = $this->section($section)) {
                 $parts[$section['title']] = $part;
             }
@@ -324,9 +324,11 @@ class OpenPage
         }
 
         if (method_exists($component, 'getCachedRelationManagers') && count($managers = $component->getCachedRelationManagers()) > 1) {
-            $controls['section'] = $choice('activeRelationManager', array_map(fn ($manager): string => self::plain($manager instanceof RelationGroup
+            $names = array_map(fn ($manager): string => self::plain($manager instanceof RelationGroup
                 ? $manager->getLabel()
-                : self::ask($component, 'normalizeRelationManagerClass', $manager)::getTitle($component->getRecord(), $component::class)), $managers), $component->activeRelationManager);
+                : self::ask($component, 'normalizeRelationManagerClass', $manager)::getTitle($component->getRecord(), $component::class)), $managers);
+            $content = $component->hasCombinedRelationManagerTabsWithContent() ? ['' => self::plain($component->getContentTabLabel()) ?: 'Overview'] : [];
+            $controls['section'] = $choice('activeRelationManager', $content + $names, $component->activeRelationManager);
         }
 
         if ($component instanceof ChartWidget && $filters = self::ask($component, 'getFilters')) {
