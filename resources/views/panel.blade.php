@@ -1,7 +1,7 @@
 <div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)"
     x-on:keydown.escape.window="if (menu) menu = false; else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
-        x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')">
+        x-on:pointermove.passive="light($event)" x-on:pointerleave="mouse = null">
         <header class="sla-head">
             <div class="sla-menu" x-on:click.outside="menu = false">
                 <button type="button" class="sla-title" x-on:click="menu = ! menu" :aria-expanded="menu">
@@ -22,6 +22,7 @@
             <button type="button" class="sla-expand" x-on:click="wide = ! wide" title="{{ __('Full width') }}" aria-label="{{ __('Full width') }}" :aria-pressed="wide"><x-filament::icon icon="heroicon-o-arrows-pointing-out" /></button>
             <button type="button" x-on:click="toggle()" title="{{ __('Close') }}" aria-label="{{ __('Close') }}"><x-filament::icon icon="heroicon-o-x-mark" /></button>
         </header>
+        <canvas class="sla-dots" x-ref="dots" wire:ignore aria-hidden="true"></canvas>
 
         <div class="sla-body" x-ref="body">
             @if ($messages === [])

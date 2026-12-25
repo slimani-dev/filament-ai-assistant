@@ -1,6 +1,7 @@
 <?php
 
 use App\Ai\Assistant;
+use App\Ai\MessageLanguage;
 use App\Ai\PanelEngine;
 use App\Filament\Resources\Notes\Pages\EditNote;
 use App\Filament\Resources\Notes\Pages\ViewNote;
@@ -148,6 +149,15 @@ it('says so when the AI is not connected, and never answers a visitor', function
     auth()->logout();
     Livewire::test(AssistantPanel::class)->assertForbidden();
 });
+
+it('names the language to answer in', function (string $message, string $language) {
+    expect(MessageLanguage::remind($message))->toBe("{$message}\n\n(Answer in {$language}.)");
+})->with([
+    ['What should I deal with first today?', 'English'],
+    ['Quelles tâches sont en retard ?', 'French'],
+    ['ما الذي ينقص في هذا النموذج؟', 'the language and script of this message'],
+    ['wach kayen lyoum?', 'the language and script of this message'],
+]);
 
 it('keeps conversations', function () {
     Assistant::fake(['Hello there.']);
