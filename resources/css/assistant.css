@@ -14,6 +14,8 @@
 @media (min-width: 1024px) {
     .sla-panel { inset-inline-start: auto; width: var(--sla-width); border-inline-start: 1px solid var(--sla-line); }
     html.sla-docked body { padding-inline-end: var(--sla-width); }
+    /* Windows and messages open beside the panel, not under it. */
+    html.sla-docked :is(.fi-modal > .fi-modal-window-ctn, .fi-modal > .fi-modal-close-overlay, .fi-no) { inset-inline-end: var(--sla-width); }
     .sla-edge { position: absolute; z-index: 5; inset-block: 0; inset-inline-start: -5px; display: block; width: 10px; cursor: col-resize; touch-action: none; outline: none; }
     .sla-edge::after { content: ''; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 3px; background: var(--sla-accent); opacity: 0; transition: opacity .15s; }
     .sla-edge:is(:hover, :focus-visible, .sla-moving)::after { opacity: 1; }
