@@ -1,5 +1,5 @@
 :root { --sla-width: 26rem; --sla-bg: #fff; --sla-soft: var(--gray-50); --sla-line: var(--gray-200); --sla-text: var(--gray-950); --sla-dim: var(--gray-500); --sla-accent: var(--primary-600); --sla-dot: var(--gray-200); }
-.dark { --sla-bg: var(--gray-900); --sla-soft: rgb(255 255 255 / 4%); --sla-line: rgb(255 255 255 / 10%); --sla-text: #fff; --sla-dim: var(--gray-400); --sla-accent: var(--primary-400); --sla-dot: rgb(255 255 255 / 6%); }
+.dark { --sla-bg: var(--gray-900); --sla-soft: color-mix(in oklab, var(--gray-900) 94%, #fff); --sla-line: rgb(255 255 255 / 10%); --sla-text: #fff; --sla-dim: var(--gray-400); --sla-accent: var(--primary-400); --sla-dot: rgb(255 255 255 / 6%); }
 .sla [x-cloak] { display: none !important; }
 .sla svg { width: 1.1rem; height: 1.1rem; flex: none; }
 .sla button { cursor: pointer; }
@@ -24,7 +24,7 @@
 @media (prefers-reduced-motion: reduce) { .sla-panel::after { transition: none; } }
 .sla-panel.sla-wide { width: 100%; border: 0; }
 .sla-wide .sla-body > *, .sla-wide .sla-composer { width: 100%; max-width: 48rem; margin-inline: auto; }
-.sla-wide .sla-user { width: auto !important; margin-inline-end: max(0px, calc(50% - 24rem)) !important; }
+.sla-wide .sla-user { width: auto !important; margin-left: auto !important; margin-right: max(0px, calc(50% - 24rem)) !important; }
 .sla-head { display: flex; align-items: center; gap: .15rem; height: 4rem; padding-inline: .5rem .75rem; border-block-end: 1px solid var(--sla-line); }
 .sla-head > button { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .6rem; color: var(--sla-dim); }
 .sla-head button:hover { background: var(--sla-soft); color: var(--sla-text); }
@@ -59,7 +59,14 @@
 .sla-steps li { padding-block: .15rem; overflow-wrap: anywhere; }
 .sla-working { display: flex; align-items: center; gap: .5rem; font-style: italic; color: var(--sla-accent); }
 .sla-working i { width: .7rem; height: .7rem; border-radius: 50%; background: currentColor; animation: sla-dot .8s infinite alternate; }
-.sla-user { align-self: flex-end; max-width: 85%; padding: .5rem .9rem; border-radius: 1.1rem; border-end-end-radius: .3rem; background: var(--sla-soft); border: 1px solid var(--sla-line); overflow-wrap: anywhere; }
+/* He is on the right and the assistant on the left in every language, like any chat. Solid, so the dots stay behind. */
+.sla-user, .sla-answer > :is(.sla-text, .sla-md) { padding: .55rem .9rem; border: 1px solid var(--sla-line); border-radius: 1.1rem; overflow-wrap: anywhere; }
+.sla-user { align-self: flex-end; max-width: 85%; border-bottom-right-radius: .3rem; border-color: color-mix(in oklab, var(--primary-500) 35%, var(--sla-bg)); background: color-mix(in oklab, var(--primary-500) 16%, var(--sla-bg)); }
+.sla-answer > :is(.sla-text, .sla-md) { max-width: 92%; border-bottom-left-radius: .3rem; background: var(--sla-soft); }
+.sla-answer > :is(.sla-text, .sla-md, .sla-steps, .sla-working), .sla-body > .sla-working { align-self: flex-start; }
+[dir='rtl'] .sla-user { align-self: flex-start; }
+[dir='rtl'] :is(.sla-answer > :is(.sla-text, .sla-md, .sla-steps, .sla-working), .sla-body > .sla-working) { align-self: flex-end; }
+[dir='rtl'] .sla-answer > .sla-view { justify-content: flex-end; }
 .sla-answer { display: flex; flex-direction: column; gap: .65rem; min-width: 0; }
 .sla-text { overflow-wrap: anywhere; }
 .sla-card { border: 1px solid var(--sla-line); border-radius: .9rem; background: var(--sla-bg); overflow: hidden; }
@@ -111,6 +118,20 @@
 .sla-context span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sla-context svg { width: .9rem; height: .9rem; }
 .sla-context-off { border-style: dashed; }
+.sla-files { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sla-composer .sla-files { padding: .2rem .2rem .5rem; }
+.sla-user .sla-files { margin-block-end: .35rem; }
+.sla-user > .sla-files:last-child { margin: 0; }
+.sla-user .sla-files img { max-width: 100%; max-height: 10rem; border-radius: .7rem; }
+.sla-file { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; padding: .25rem .5rem; border: 1px solid var(--sla-line); border-radius: .7rem; font-size: .8rem; background: var(--sla-bg); }
+.sla-file > span { overflow: hidden; max-width: 11rem; text-overflow: ellipsis; white-space: nowrap; }
+.sla-file img { width: 2rem; height: 2rem; border-radius: .4rem; object-fit: cover; }
+.sla-file svg { width: 1rem; height: 1rem; flex: none; }
+.sla-file button, .sla-clip { color: var(--sla-dim); }
+.sla-file button:hover, .sla-clip:hover { color: var(--sla-text); }
+.sla-clip { display: grid; place-items: center; flex: none; width: 2.1rem; height: 2.1rem; margin-inline-start: auto; }
+.sla-clip svg { width: 1.2rem; height: 1.2rem; }
+.sla-composer.sla-drop { border-style: dashed; border-color: var(--sla-accent); }
 .sla-send { display: grid; place-items: center; flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%; color: #fff; background: var(--primary-600); }
 .sla-send:disabled { opacity: .4; cursor: default; }
 .fi-fo-field { transition: box-shadow .4s, background-color .4s; }

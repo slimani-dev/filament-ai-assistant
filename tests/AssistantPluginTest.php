@@ -1,6 +1,7 @@
 <?php
 
 use App\Ai\Assistant;
+use App\Ai\Attachments;
 use App\Ai\MessageLanguage;
 use App\Ai\PanelEngine;
 use App\Filament\Resources\Notes\Pages\EditNote;
@@ -13,17 +14,22 @@ use App\Filament\Resources\Tasks\TaskResource;
 use App\Filament\Widgets\ProjectTrafficBreakdown;
 use App\Filament\Widgets\ProjectTrafficStats;
 use App\Filament\Widgets\ProjectTrafficTrend;
+use App\Mcp\Servers\AssistantServer;
+use App\Mcp\Tools\Page\KeepAttachment;
 use App\Models\AssistantRequest;
 use App\Models\Company;
 use App\Models\CompanyNote;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
+use App\Support\Mcp\MediaStore;
 use Filament\Facades\Filament;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -33,6 +39,7 @@ use Slimani\Assistant\Support\OpenPage;
 use Slimani\Assistant\Support\PageSession;
 use Slimani\Assistant\Support\Resources;
 use Slimani\Assistant\Support\TextDiff;
+use Slimani\MediaManager\Models\File as MediaFile;
 
 beforeEach(function () {
     config(['assistant.enabled' => true, 'assistant.engine' => 'api', 'ai.providers.gemini.key' => 'test']);
@@ -275,6 +282,45 @@ it('reads any other page without opening it, but no secrets', function () {
         ->and(collect($tools->lookUp('tasks', 'Call bank')['fields'])->pluck('value')->all())->toContain('Call bank')
         ->and(json_encode([$tools->lookUp('notes', (string) $note->id), $tools->lookUp('notes')]))->toContain('Hosting')->not->toContain('sk-very')
         ->and($tools->buttons([['page' => 'tasks', 'record' => (string) $task->id]])['buttons_under_your_answer'])->toBe(['Task: Call bank']);
+});
+
+it('sends pasted files to the AI and keeps them private', function () {
+    Storage::fake('local');
+    Assistant::fake(['A red square.', 'Two lines.', 'Never asked.']);
+    $panel = Livewire::test(AssistantPanel::class)
+        ->set('files', [UploadedFile::fake()->image('shot.png', 40, 40), UploadedFile::fake()->createWithContent('list.csv', "name,price\nNail,20")])
+        ->call('ask', '', null, [], null, [], ['data:image/webp;base64,AAAA', 'javascript:alert(1)'])->call('poll')
+        ->assertSee('A red square.')->assertSee('list.csv')->assertSee('data:image/webp;base64,AAAA', false)->assertDontSee('javascript:alert', false)->assertSet('files', []);
+
+    $request = AssistantRequest::sole();
+    expect($request->attachments)->toHaveCount(2)->and($request->prompt)->toBe('Have a look at this.');
+    Storage::disk('local')->assertExists($request->attachments[0]['path']);
+    Assistant::assertPrompted(fn ($prompt): bool => str_contains($prompt->prompt, 'Nail,20') && $prompt->attachments->count() === 1);
+
+    // The model sees them again with the next message of the conversation.
+    $panel->call('ask', 'and the list?')->call('poll')->assertSee('Two lines.');
+
+    $panel->set('files', [UploadedFile::fake()->createWithContent('run.sh', "\x7fELF\x02\x01\x01")])->call('ask', 'look')->assertSee('I can read pictures, PDF and text files');
+    expect(AssistantRequest::count())->toBe(2);
+});
+
+it('saves an attached file only through its own tool, and cleans up old ones', function () {
+    Storage::fake('local');
+    Assistant::fake(['Ok.']);
+    $request = AssistantRequest::ask(auth()->user(), 'keep it', 'web', prepare: fn (AssistantRequest $request) => Attachments::store($request, [UploadedFile::fake()->image('shot.png')]));
+    cache()->put('assistant:answering', $request->id);
+    $this->mock(MediaStore::class)->shouldReceive('fromContents')->once()->andReturn((new MediaFile)->forceFill(['id' => 7, 'name' => 'shot']));
+
+    AssistantServer::tool(KeepAttachment::class, ['file' => 'other.png'])->assertHasErrors();
+    AssistantServer::tool(KeepAttachment::class, ['file' => 'shot.png'])->assertSee('"file_id":7');
+
+    $path = $request->attachments[0]['path'];
+    $request->forceFill(['created_at' => now()->subDays(10)])->save();
+    Attachments::prune();
+    Storage::disk('local')->assertExists($path);
+    auth()->user()->forceFill(['assistant_started_at' => now()])->save();
+    Attachments::prune();
+    Storage::disk('local')->assertMissing($path);
 });
 
 it('has every text in French and Arabic', function (string $locale) {

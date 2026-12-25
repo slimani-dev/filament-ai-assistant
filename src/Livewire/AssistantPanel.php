@@ -4,10 +4,13 @@ namespace Slimani\Assistant\Livewire;
 
 use Filament\Facades\Filament;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 use Slimani\Assistant\AssistantPlugin;
 use Slimani\Assistant\Engines\Deferred;
 use Slimani\Assistant\PageTools;
@@ -17,6 +20,17 @@ use Slimani\Assistant\Support\PageSession;
 
 class AssistantPanel extends Component
 {
+    use WithFileUploads;
+
+    private const int MAX_FILES = 5;
+
+    private const int MAX_KILOBYTES = 10240;
+
+    private const array FILES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf', 'text/plain', 'text/csv', 'text/markdown', 'application/json'];
+
+    /** @var array<int, mixed>  uploaded, waiting for the message they go with */
+    public array $files = [];
+
     /** The open conversation; empty for a new one. */
     #[Locked]
     public string $current = '';
@@ -34,21 +48,38 @@ class AssistantPanel extends Component
     /**
      * @param  list<string>  $selected  keys of the ticked table rows
      * @param  list<string>  $around  the state of the widgets and tables inside the page
+     * @param  list<?string>  $previews  a small picture of each file, made by the browser
      */
-    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = []): void
+    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = [], array $previews = []): void
     {
+        $files = array_values(array_filter($this->files, fn (mixed $file): bool => $file instanceof UploadedFile));
+        $this->files = [];
+        $refused = Validator::make(['files' => $files], ['files' => ['max:'.self::MAX_FILES], 'files.*' => ['mimetypes:'.implode(',', self::FILES), 'max:'.self::MAX_KILOBYTES]])->fails();
+
         $message = mb_substr(trim($message), 0, 4000);
 
-        if ($message === '') {
+        if ($message === '' && $files === []) {
+            return;
+        }
+
+        $sent = array_map(fn (UploadedFile $file, ?string $preview): array => [
+            'name' => $file->getClientOriginalName(),
+            'preview' => preg_match('~^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]{1,60000}$~', (string) $preview) ? $preview : null,
+        ], $files, array_slice(array_pad($previews, count($files), null), 0, count($files)));
+
+        if ($refused) {
+            $this->add(Reply::make(__('I can read pictures, PDF and text files: at most :count, up to :size MB each.', ['count' => self::MAX_FILES, 'size' => self::MAX_KILOBYTES / 1024])), $message, $sent);
+
             return;
         }
 
         $reply = AssistantPlugin::get()->getEngine()->reply(
-            $message,
+            $message === '' ? __('Have a look at this.') : $message,
             fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around)),
+            $files,
         );
 
-        $this->add($reply, $message);
+        $this->add($reply, $message, $sent);
     }
 
     /**
@@ -189,7 +220,8 @@ class AssistantPanel extends Component
         }
     }
 
-    private function add(Reply $reply, ?string $asked = null): void
+    /** @param  list<array{name: string, preview: ?string}>  $files */
+    private function add(Reply $reply, ?string $asked = null, array $files = []): void
     {
         $conversations = $this->conversations();
 
@@ -200,7 +232,7 @@ class AssistantPanel extends Component
         $messages = $conversations[$this->current]['messages'] ?? [];
 
         if ($asked !== null) {
-            $messages[] = ['id' => (string) Str::ulid(), 'from' => 'user', 'text' => $asked];
+            $messages[] = ['id' => (string) Str::ulid(), 'from' => 'user', 'text' => $asked, 'files' => $files];
         }
 
         $messages[] = [
@@ -208,7 +240,7 @@ class AssistantPanel extends Component
             'blocks' => $reply->blocks, 'steps' => [], 'seconds' => 0,
         ];
 
-        $conversation = ['title' => $conversations[$this->current]['title'] ?? $asked ?? __('New conversation'), 'messages' => array_slice($messages, -40)];
+        $conversation = ['title' => $conversations[$this->current]['title'] ?? (($asked ?: ($files[0]['name'] ?? null)) ?: __('New conversation')), 'messages' => array_slice($messages, -40)];
         unset($conversations[$this->current]);
 
         // Newest first, the last ten.

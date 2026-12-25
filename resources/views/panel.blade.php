@@ -42,7 +42,7 @@
 
             @foreach ($messages as $message)
                 @if ($message['from'] === 'user')
-                    <div class="sla-user" dir="auto" wire:key="m-{{ $message['id'] }}">{{ $message['text'] }}</div>
+                    <div class="sla-user" dir="auto" wire:key="m-{{ $message['id'] }}">@includeWhen($message['files'] ?? [], 'filament-assistant::files', ['files' => $message['files'] ?? []]){{ $message['text'] }}</div>
                 @else
                     <div class="sla-answer" wire:key="m-{{ $message['id'] }}">
                         @if ($message['pending'] ?? null)
@@ -70,8 +70,20 @@
         </div>
 
         <footer class="sla-foot">
-            <form class="sla-composer" x-on:submit.prevent="send(draft)">
+            <form class="sla-composer" x-on:submit.prevent="send(draft)" :class="dragging && 'sla-drop'"
+                x-on:dragover.prevent="dragging = true" x-on:dragleave="dragging = false" x-on:drop.prevent="dragging = false; attach($event.dataTransfer.files)">
+                <div class="sla-files" x-show="files.length" x-cloak>
+                    <template x-for="(file, index) in files" :key="file.key">
+                        <span class="sla-file" dir="auto">
+                            <template x-if="file.preview"><img :src="file.preview" alt=""></template>
+                            <template x-if="! file.preview"><x-filament::icon icon="heroicon-o-document" /></template>
+                            <span x-text="file.name"></span>
+                            <button type="button" x-on:click="files.splice(index, 1); $refs.prompt.focus()" :disabled="busy" aria-label="{{ __('Remove the file') }}"><x-filament::icon icon="heroicon-m-x-mark" /></button>
+                        </span>
+                    </template>
+                </div>
                 <textarea x-ref="prompt" x-model="draft" rows="1" :dir="draft ? 'auto' : null" maxlength="4000" placeholder="{{ __('Ask anything') }}" aria-label="{{ __('Message') }}"
+                    x-on:paste="paste($event)"
                     x-on:input="$el.style.height = 'auto'; $el.style.height = Math.min($el.scrollHeight, 160) + 'px'"
                     x-on:keydown.enter="if (! $event.shiftKey && ! $event.isComposing) { $event.preventDefault(); send(draft) }"></textarea>
                 <div class="sla-row">
@@ -80,7 +92,9 @@
                         <span x-show="! reading" x-cloak><x-filament::icon icon="heroicon-o-eye-slash" /></span>
                         <span x-text="! reading ? {{ \Illuminate\Support\Js::from(__('Page hidden')) }} : (context.title ? context.title + (context.detail ? ' · ' + context.detail : '') : {{ \Illuminate\Support\Js::from(__('No page to read')) }})"></span>
                     </button>
-                    <button type="submit" class="sla-send" :disabled="busy || ! draft.trim()" aria-label="{{ __('Send') }}"><x-filament::icon icon="heroicon-m-arrow-up" /></button>
+                    <input type="file" x-ref="picker" multiple hidden accept="image/*,application/pdf,text/*,.md,.csv,.json" x-on:change="attach($el.files); $el.value = ''">
+                    <button type="button" class="sla-clip" x-on:click="$refs.picker.click()" title="{{ __('Attach files. You can also paste or drop them here') }}" aria-label="{{ __('Attach files') }}"><x-filament::icon icon="heroicon-o-paper-clip" /></button>
+                    <button type="submit" class="sla-send" :disabled="busy || ! (draft.trim() || files.length)" aria-label="{{ __('Send') }}"><x-filament::icon icon="heroicon-m-arrow-up" /></button>
                 </div>
             </form>
         </footer>

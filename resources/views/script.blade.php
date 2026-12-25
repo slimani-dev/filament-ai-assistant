@@ -3,6 +3,8 @@
         open: localStorage.getItem('sla-open') === '1',
         reading: true,
         busy: false,
+        files: [],
+        dragging: false,
         menu: false,
         wide: false,
         sent: '',
@@ -82,18 +84,53 @@
         // --- Messages ----------------------------------------------------------------------
         async send(text) {
             text = (text ?? '').trim();
-            if (! text || this.busy) return;
+            if (! (text || this.files.length) || this.busy) return;
+            const files = [...this.files];
             this.busy = true;
-            this.sent = text;
+            this.sent = text || files.map((file) => file.name).join(', ');
             this.draft = '';
+            this.files = [];
             this.$nextTick(() => { this.$refs.prompt.style.height = 'auto'; this.down(); });
             try {
+                if (files.length) await new Promise((done, failed) => $wire.uploadMultiple('files', files.map((file) => Alpine.raw(file.file)), done, failed));
                 const [snapshot, selected, around] = await this.state();
-                await $wire.ask(text, snapshot, selected, location.href, around);
+                await $wire.ask(text, snapshot, selected, location.href, around, files.map((file) => file.preview));
+            } catch (error) {
+                // Nothing typed or attached is lost.
+                [this.draft, this.files] = [text, files];
+                new FilamentNotification().title(@js(__('The message was not sent'))).body(@js(__('Check your connection or the size of the files, then send it again.'))).danger().send();
             } finally {
                 this.busy = false;
                 this.sent = '';
             }
+        },
+        paste(event) {
+            const files = [...event.clipboardData.files], text = event.clipboardData.getData('text/plain').trim();
+            // Cells copied from Excel or Word come with a picture of themselves: the text is what is meant.
+            if (! files.length || (text && ! /^(file:|\/)/.test(text) && files.every((file) => file.type.startsWith('image/')))) return;
+            event.preventDefault();
+            this.attach(files);
+        },
+        async attach(list) {
+            for (const file of [...list]) {
+                if (this.files.length >= 5) {
+                    new FilamentNotification().title(@js(__('Five files at most'))).warning().send();
+                    break;
+                }
+                const small = await this.shrink(file, 2000, .9).catch(() => null), preview = await this.shrink(file, 240, .7).catch(() => null);
+                const send = small && (file.size > 700000 || ! /png|jpeg|webp|gif/.test(file.type)) && small.size < file.size + 1 ? new File([small], file.name.replace(/\.\w+$/, '') + '.' + small.type.split('/')[1], { type: small.type }) : file;
+                const url = preview && await new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(preview); });
+                this.files.push({ key: crypto.randomUUID?.() ?? Math.random(), name: send.name, file: send, preview: url && url.length < 60000 ? url : null });
+            }
+            this.$refs.prompt.focus();
+        },
+        // Screenshots of big screens are far larger than the assistant needs.
+        async shrink(file, side, quality) {
+            if (! file.type.startsWith('image/')) return null;
+            const picture = await createImageBitmap(file), scale = Math.min(1, side / Math.max(picture.width, picture.height));
+            const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(picture.width * scale)), height: Math.max(1, Math.round(picture.height * scale)) });
+            canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+            return new Promise((done) => canvas.toBlob(done, 'image/webp', quality));
         },
         // In the middle of an answer: do it, then show the assistant how the page looks now.
         async act({ token, id, actions }) {
