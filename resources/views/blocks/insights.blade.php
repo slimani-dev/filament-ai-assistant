@@ -10,15 +10,15 @@
 @endforeach
 @if ($gaps !== [])
     <div class="sla-card sla-gaps">
-        <h4>Missing</h4>
+        <h4>{{ __('Missing') }}</h4>
         @foreach ($gaps as $gap)
             <div>
                 <strong>{{ $gap['label'] }} <b>{{ $gap['count'] }}</b></strong>
                 <p>
                     @foreach ($gap['records'] as $record)
-                        @if ($record['url'])<a href="{{ $record['url'] }}" wire:navigate dir="auto" title="Fill it in">{{ $record['label'] }}</a>@else<span dir="auto">{{ $record['label'] }}</span>@endif
+                        @if ($record['url'])<a href="{{ $record['url'] }}" wire:navigate dir="auto" title="{{ __('Fill it in') }}">{{ $record['label'] }}</a>@else<span dir="auto">{{ $record['label'] }}</span>@endif
                     @endforeach
-                    @if ($gap['count'] > count($gap['records']))<small>+{{ $gap['count'] - count($gap['records']) }}</small>@endif
+                    @if ($gap['count'] > count($gap['records']))<small dir="ltr">+{{ $gap['count'] - count($gap['records']) }}</small>@endif
                 </p>
             </div>
         @endforeach

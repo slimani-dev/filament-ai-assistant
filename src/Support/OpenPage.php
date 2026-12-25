@@ -266,10 +266,10 @@ class OpenPage
         return match (true) {
             $field instanceof Select && ! $field->isMultiple() => blank($state) ? '' : self::plain($field->getOptionLabel()),
             $field instanceof Select => self::plain(implode(', ', $field->getOptionLabels())),
-            $field instanceof Toggle => $state ? 'Yes' : 'No',
+            $field instanceof Toggle => $state ? __('Yes') : __('No'),
             $field instanceof RichEditor => Str::limit(self::plain($field->getState()), 200),
-            $field instanceof Repeater => count((array) $state).' lines',
-            is_array($state) => count(array_filter($state)).' items',
+            $field instanceof Repeater => __('Lines: :count', ['count' => count((array) $state)]),
+            is_array($state) => __('Items: :count', ['count' => count(array_filter($state))]),
             default => self::plain($state),
         };
     }
@@ -338,7 +338,7 @@ class OpenPage
             $value instanceof \BackedEnum => method_exists($value, 'getLabel') ? $value->getLabel() : $value->value,
             $value instanceof Htmlable => str_replace('<', ' <', $value->toHtml()),
             $value instanceof \DateTimeInterface => $value->format('Y-m-d'),
-            is_bool($value) => $value ? 'Yes' : 'No',
+            is_bool($value) => $value ? __('Yes') : __('No'),
             is_scalar($value) => $value,
             $value instanceof \Stringable => (string) $value,
             default => '',

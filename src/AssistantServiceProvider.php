@@ -13,6 +13,7 @@ class AssistantServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'filament-assistant');
+        $this->loadJsonTranslationsFrom(__DIR__.'/../lang');
         Livewire::component('filament-assistant-panel', AssistantPanel::class);
         FilamentAsset::register([
             Css::make('assistant', __DIR__.'/../resources/css/assistant.css'),

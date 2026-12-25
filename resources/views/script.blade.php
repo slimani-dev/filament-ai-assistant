@@ -121,7 +121,7 @@
         async put(path, from, to) {
             const page = this.page();
             if (! page || (page.$get(path) ?? '') !== from) {
-                new FilamentNotification().title('This text changed since I checked it').body('Ask me to proofread again.').warning().send();
+                new FilamentNotification().title(@js(__('This text changed since I checked it'))).body(@js(__('Ask me to proofread again.'))).warning().send();
                 return false;
             }
             await this.set(path, to);
@@ -131,7 +131,7 @@
             const page = this.page();
             if (page && this.clean !== 'null' && this.values(page) !== this.clean) {
                 if (quiet) return;
-                new FilamentNotification().title('Your unsaved changes were kept').body('Save or reload the page to see the latest version.').warning().send();
+                new FilamentNotification().title(@js(__('Your unsaved changes were kept'))).body(@js(__('Save or reload the page to see the latest version.'))).warning().send();
                 return;
             }
             await Promise.all([...document.querySelectorAll('.fi-page')].flatMap((el) => [el.closest('[wire\\:id]'), ...el.querySelectorAll('[wire\\:id]')])

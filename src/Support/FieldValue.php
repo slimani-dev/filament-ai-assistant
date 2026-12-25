@@ -26,18 +26,18 @@ class FieldValue
         $label = OpenPage::plain($field->getLabel());
 
         if ($field->isDisabled()) {
-            return [null, "{$label} cannot be edited."];
+            return [null, __(':field cannot be edited.', ['field' => $label])];
         }
 
         return match (true) {
             $field instanceof Select, $field instanceof Radio, $field instanceof ToggleButtons => self::option($field, $typed, $label),
             $field instanceof DateTimePicker => self::date($field, $typed, $label),
-            $field instanceof Toggle => [in_array(mb_strtolower($typed), ['yes', 'on', 'true', '1', 'oui'], true), null],
+            $field instanceof Toggle => [in_array(mb_strtolower($typed), ['yes', 'on', 'true', '1', 'oui', 'نعم'], true), null],
             $field instanceof TextInput && $field->isNumeric() => is_numeric($number = str_replace([' ', ','], ['', '.'], $typed))
                 ? [$number + 0, null]
-                : [null, "{$label} must be a number."],
+                : [null, __(':field must be a number.', ['field' => $label])],
             $field instanceof TextInput, $field instanceof Textarea => [$typed, null],
-            default => [null, "I cannot fill {$label} yet."],
+            default => [null, __('I cannot fill this field yet: :field.', ['field' => $label])],
         };
     }
 
@@ -61,11 +61,11 @@ class FieldValue
         $same = $names->filter(fn (array $option): bool => str_contains(mb_strtolower($option['name']), mb_strtolower($typed)));
 
         if ($found !== null && mb_strtolower($found['name']) !== mb_strtolower($typed) && $same->count() > 1) {
-            return [null, "Which {$label}? ".$same->pluck('name')->take(6)->implode(', ')];
+            return [null, __('Which one for “:field”? :choices', ['field' => $label, 'choices' => $same->pluck('name')->take(6)->implode(__(', '))])];
         }
 
         return $found === null
-            ? [null, "No {$label} matches “{$typed}”."]
+            ? [null, __('Nothing in “:field” matches “:text”.', ['field' => $label, 'text' => $typed])]
             : [$field instanceof Select && $field->isMultiple() ? [$found['key']] : $found['key'], null];
     }
 
@@ -75,7 +75,7 @@ class FieldValue
         try {
             $date = Date::parse(self::DATES[mb_strtolower($typed)] ?? $typed);
         } catch (Throwable) {
-            return [null, "I do not understand the date “{$typed}” for {$label}."];
+            return [null, __('I do not understand the date “:text” for “:field”.', ['text' => $typed, 'field' => $label])];
         }
 
         return [$field instanceof DatePicker ? $date->format('Y-m-d') : $date->format('Y-m-d H:i:s'), null];

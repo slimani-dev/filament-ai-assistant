@@ -81,8 +81,8 @@ class AssistantPanel extends Component
         return [
             'title' => $page?->title(),
             'detail' => match (true) {
-                $page?->hasTable() => $page->selectedCount() ? $page->selectedCount().' ticked' : $page->rows()->count().' rows',
-                $page?->hasForm() => 'form',
+                $page?->hasTable() => $page->selectedCount() ? __('ticked: :count', ['count' => $page->selectedCount()]) : __('rows: :count', ['count' => $page->rows()->count()]),
+                $page?->hasForm() => __('form'),
                 default => null,
             },
             'suggestions' => array_map(fn (array $item): array => [
@@ -125,7 +125,7 @@ class AssistantPanel extends Component
             }
 
             $engine->decide($token, $approved);
-            $conversations[$this->current]['messages'][$index]['blocks'][$approval] = ['type' => 'text', 'text' => $approved ? '✓ Approved' : '✕ Refused'];
+            $conversations[$this->current]['messages'][$index]['blocks'][$approval] = ['type' => 'text', 'text' => $approved ? '✓ '.__('Approved') : '✕ '.__('Refused')];
             $conversations[$this->current]['messages'][$index]['id'] = (string) Str::ulid();
             $conversations[$this->current]['messages'][] = [
                 'id' => (string) Str::ulid(), 'from' => 'assistant', 'pending' => $token, 'at' => time(), 'blocks' => [], 'steps' => [], 'seconds' => 0,
@@ -189,9 +189,9 @@ class AssistantPanel extends Component
             'waiting' => collect($conversations[$this->current]['messages'] ?? [])->contains(fn (array $message): bool => ($message['pending'] ?? null) !== null),
             'messages' => $conversations[$this->current]['messages'] ?? [],
             'greeting' => match (true) {
-                now()->hour < 12 => 'Good morning.',
-                now()->hour < 18 => 'Good afternoon.',
-                default => 'Good evening.',
+                now()->hour < 12 => __('Good morning.'),
+                now()->hour < 18 => __('Good afternoon.'),
+                default => __('Good evening.'),
             },
         ]);
     }

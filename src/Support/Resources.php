@@ -29,7 +29,7 @@ class Resources
     /** @return array{label: string, url: string, icon: string} */
     public function listLink(string $resource): array
     {
-        return ['label' => 'All '.$resource::getPluralModelLabel(), 'url' => $resource::getUrl(), 'icon' => 'heroicon-o-list-bullet'];
+        return ['label' => __('All :items', ['items' => $resource::getPluralModelLabel()]), 'url' => $resource::getUrl(), 'icon' => 'heroicon-o-list-bullet'];
     }
 
     /** @return list<array{label: string, url: string, icon: string}>  only what this user may open */
@@ -37,9 +37,9 @@ class Resources
     {
         return array_values(array_filter([
             $resource::hasPage('view') && $resource::canView($record)
-                ? ['label' => 'View '.$resource::getModelLabel(), 'url' => $resource::getUrl('view', ['record' => $record]), 'icon' => 'heroicon-o-eye'] : null,
+                ? ['label' => __('View :item', ['item' => $resource::getModelLabel()]), 'url' => $resource::getUrl('view', ['record' => $record]), 'icon' => 'heroicon-o-eye'] : null,
             $resource::hasPage('edit') && $resource::canEdit($record)
-                ? ['label' => 'Edit', 'url' => $resource::getUrl('edit', ['record' => $record]), 'icon' => 'heroicon-o-pencil-square'] : null,
+                ? ['label' => __('Edit'), 'url' => $resource::getUrl('edit', ['record' => $record]), 'icon' => 'heroicon-o-pencil-square'] : null,
         ]));
     }
 

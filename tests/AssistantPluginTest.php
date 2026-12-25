@@ -7,6 +7,7 @@ use App\Filament\Resources\Tasks\TaskResource;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
+use Illuminate\Support\Facades\File;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Slimani\Assistant\Engines\ScriptedEngine;
@@ -61,7 +62,7 @@ it('asks which one instead of guessing', function () {
     Project::factory()->create(['name' => 'Harbour app']);
     $reply = says('set project to harbour', seen(Livewire::test(CreateTask::class)));
 
-    expect($reply->actions)->toBe([])->and($reply->blocks[0]['text'])->toContain('Which Project?');
+    expect($reply->actions)->toBe([])->and($reply->blocks[0]['text'])->toContain('Which one for “Project”?');
 });
 
 it('opens the form and carries the values over', function () {
@@ -112,3 +113,38 @@ it('sums up a table instead of repeating it', function () {
         ->and(collect($blocks['insights']['groups'])->pluck('parts')->flatten(1)->pluck('count', 'label')->all())->toMatchArray(['High' => 2, 'Low' => 1])
         ->and($gap['records'][0]['url'])->toBe(TaskResource::getUrl('edit', ['record' => $late]));
 });
+
+it('has every text in French and Arabic', function (string $locale) {
+    $package = base_path('packages/filament-assistant');
+    $files = [...File::allFiles("{$package}/src"), ...File::allFiles("{$package}/resources/views")];
+    $texts = collect($files)->flatMap(function ($file): array {
+        preg_match_all("/(?:__|trans_choice)\('((?:[^'\\\\]|\\\\.)*)'/u", $file->getContents(), $matches);
+
+        return $matches[1];
+    })->unique();
+    $translated = json_decode(file_get_contents("{$package}/lang/{$locale}.json"), true);
+
+    expect($texts->count())->toBeGreaterThan(100)->and($texts->diff(array_keys($translated))->values()->all())->toBe([]);
+
+    foreach ($translated as $text => $translation) {
+        preg_match_all('/:[a-z]+/', explode('|', $text)[0], $names);
+        foreach ($names[0] as $name) {
+            expect($translation)->toContain($name);
+        }
+    }
+})->with(['fr', 'ar']);
+
+it('understands its own suggestions in every language', function (string $locale) {
+    app()->setLocale($locale);
+    Task::factory()->create(['title' => 'Call bank']);
+    $engine = new ScriptedEngine;
+
+    foreach ([Livewire::test(ListTasks::class), Livewire::test(CreateTask::class)] as $page) {
+        foreach ($engine->suggestions(seen($page)) as $suggestion) {
+            expect(says($suggestion['send'], seen($page))->understood)->toBeTrue($suggestion['send']);
+        }
+    }
+
+    expect(says(__('help'))->understood)->toBeTrue()
+        ->and(says(__('open :page', ['page' => TaskResource::getPluralModelLabel()]))->actions[0]['url'])->toBe(TaskResource::getUrl());
+})->with(['en', 'fr', 'ar']);
