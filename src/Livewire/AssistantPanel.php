@@ -10,8 +10,10 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Slimani\Assistant\AssistantPlugin;
 use Slimani\Assistant\Engines\Deferred;
+use Slimani\Assistant\PageTools;
+use Slimani\Assistant\Reply;
 use Slimani\Assistant\Support\OpenPage;
-use Slimani\Assistant\Support\Resources;
+use Slimani\Assistant\Support\PageSession;
 
 class AssistantPanel extends Component
 {
@@ -29,45 +31,46 @@ class AssistantPanel extends Component
         $this->current = (string) array_key_first($this->conversations());
     }
 
-    /**
-     * @param  list<string>  $selected
-     * @return list<array<string, mixed>> what the browser does next
-     */
-    public function ask(string $message, ?string $snapshot = null, array $selected = [], bool $quiet = false): array
+    /** @param  list<string>  $selected  keys of the ticked table rows */
+    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null): void
     {
         $message = mb_substr(trim($message), 0, 4000);
 
         if ($message === '') {
+            return;
+        }
+
+        $reply = AssistantPlugin::get()->getEngine()->reply(
+            $message,
+            fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url),
+        );
+
+        $this->add($reply, $message);
+    }
+
+    /**
+     * The form the assistant opened is there: fill in what it prepared.
+     *
+     * @param  list<array{field: string, value: mixed}>  $values
+     * @return list<array<string, mixed>> what the browser does next
+     */
+    public function fillOpened(array $values, ?string $snapshot = null, ?string $url = null): array
+    {
+        $page = $this->page($snapshot, [], $url);
+
+        if (! $page?->hasForm()) {
             return [];
         }
 
-        $started = microtime(true);
-        $reply = AssistantPlugin::get()->getEngine()->reply($message, $this->page($snapshot, $selected), new Resources);
-        $conversations = $this->conversations();
-
-        if (! isset($conversations[$this->current])) {
-            $this->current = (string) Str::ulid();
-        }
-
-        $messages = $conversations[$this->current]['messages'] ?? [];
-
-        if (! $quiet) {
-            $messages[] = ['id' => (string) Str::ulid(), 'from' => 'user', 'text' => $message];
-        }
-
-        $messages[] = [
-            'id' => (string) Str::ulid(), 'from' => 'assistant',
-            'pending' => $reply->pending, 'at' => time(),
-            'blocks' => $reply->blocks, 'steps' => $reply->steps, 'seconds' => max(0.1, round(microtime(true) - $started, 1)),
-        ];
-
-        $conversation = ['title' => $conversations[$this->current]['title'] ?? $message, 'messages' => array_slice($messages, -40)];
-        unset($conversations[$this->current]);
-
-        // Newest first, the last ten.
-        $this->store(array_slice([$this->current => $conversation, ...$conversations], 0, 10, true));
+        [$reply] = PageTools::fillReply($page, $values);
+        $this->add($reply);
 
         return $reply->actions;
+    }
+
+    public function saved(?string $snapshot = null): void
+    {
+        $this->add(PageTools::saved($this->page($snapshot)));
     }
 
     /**
@@ -107,8 +110,7 @@ class AssistantPanel extends Component
                 'blocks' => $reply->blocks, 'steps' => $reply->steps, 'seconds' => max(1, time() - $message['at']),
             ];
             $this->store($conversations);
-            // It may have changed what the page shows.
-            $this->dispatch('sla-answered');
+            $this->dispatch('sla-answered', actions: $reply->actions);
         }
     }
 
@@ -157,6 +159,32 @@ class AssistantPanel extends Component
         }
     }
 
+    private function add(Reply $reply, ?string $asked = null): void
+    {
+        $conversations = $this->conversations();
+
+        if (! isset($conversations[$this->current])) {
+            $this->current = (string) Str::ulid();
+        }
+
+        $messages = $conversations[$this->current]['messages'] ?? [];
+
+        if ($asked !== null) {
+            $messages[] = ['id' => (string) Str::ulid(), 'from' => 'user', 'text' => $asked];
+        }
+
+        $messages[] = [
+            'id' => (string) Str::ulid(), 'from' => 'assistant', 'pending' => $reply->pending, 'at' => time(),
+            'blocks' => $reply->blocks, 'steps' => [], 'seconds' => 0,
+        ];
+
+        $conversation = ['title' => $conversations[$this->current]['title'] ?? $asked ?? __('New conversation'), 'messages' => array_slice($messages, -40)];
+        unset($conversations[$this->current]);
+
+        // Newest first, the last ten.
+        $this->store(array_slice([$this->current => $conversation, ...$conversations], 0, 10, true));
+    }
+
     /** @return array<string, array{title: string, messages: list<array<string, mixed>>}> */
     private function conversations(): array
     {
@@ -175,9 +203,9 @@ class AssistantPanel extends Component
     }
 
     /** @param  list<string>  $selected */
-    private function page(?string $snapshot, array $selected): ?OpenPage
+    private function page(?string $snapshot, array $selected = [], ?string $url = null): ?OpenPage
     {
-        return rescue(fn (): ?OpenPage => OpenPage::fromSnapshot($snapshot, array_map(strval(...), $selected)));
+        return rescue(fn (): ?OpenPage => OpenPage::fromSnapshot($snapshot, array_map(strval(...), $selected), $url));
     }
 
     public function render(): View

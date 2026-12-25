@@ -1,0 +1,358 @@
+<?php
+
+namespace Slimani\Assistant;
+
+use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
+use Filament\Tables\Columns\Column;
+use Filament\Tables\Columns\ViewColumn;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Number;
+use Illuminate\Support\Str;
+use Slimani\Assistant\Support\FieldValue;
+use Slimani\Assistant\Support\OpenPage;
+use Slimani\Assistant\Support\PageSession;
+use Slimani\Assistant\Support\Resources;
+use Slimani\Assistant\Support\TextDiff;
+
+/**
+ * What an AI can do with the page beside the chat. Every method returns data for the model, and adds
+ * what the user sees (cards, buttons) and what happens on the page to the session.
+ */
+class PageTools
+{
+    private readonly ?OpenPage $page;
+
+    public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources)
+    {
+        $this->page = $session->page();
+    }
+
+    /** @return array<string, mixed> */
+    public function read(int $rows = 30, int $skip = 0): array
+    {
+        $page = $this->page;
+
+        if ($page === null) {
+            return ['error' => 'No page he allows you to read is open.'];
+        }
+
+        $this->session->push(Reply::make()->step(__('Read :page', ['page' => $page->title()])));
+
+        return ['title' => $page->title()] + match (true) {
+            $page->hasTable() => $this->table($page, min(100, max(1, $rows)), max(0, $skip)),
+            $page->hasForm() => $this->form($page),
+            default => ['kind' => 'record', 'fields' => $page->entries(), 'empty' => $page->emptyEntries()],
+        };
+    }
+
+    /**
+     * Shows the split, the totals and the gaps of the open table as cards, counted by the database.
+     *
+     * @return array<string, mixed>
+     */
+    public function summary(): array
+    {
+        $page = $this->page;
+
+        if (! $page?->hasTable()) {
+            return ['error' => 'The open page is not a table. Use read_page.'];
+        }
+
+        $total = $page->rows()->count();
+        ['groups' => $groups, 'gaps' => $gaps] = $page->insights();
+        $amounts = $page->amounts()->take(3)
+            ->map(fn (Column $column): ?array => ($sum = $page->total($column)) === null ? null : [
+                'label' => __('Total :column', ['column' => OpenPage::plain($column->getLabel())]), 'value' => Number::format($sum['sum'], maxPrecision: 2),
+            ])->filter()->values()->all();
+        $missing = array_map(fn (array $gap): array => [
+            'label' => $gap['label'], 'count' => $gap['records']->count(),
+            'records' => $gap['records']->take(4)->map(fn (Model $record): array => ['label' => $this->name($page, $record), 'url' => $this->editUrl($page, $record)])->all(),
+        ], $gaps);
+
+        $reply = Reply::make()->step(__('Read :page with its search and filters', ['page' => $page->title()]))
+            ->stats([['label' => $page->selectedCount() ? __('Ticked') : $page->title(), 'value' => (string) $total], ...$amounts])
+            ->insights($groups, $missing);
+
+        if ($total > OpenPage::SAMPLE) {
+            $reply->text(__('The split and the gaps are from the first :count rows.', ['count' => OpenPage::SAMPLE]));
+        }
+
+        $this->session->push($reply);
+
+        return ['shown_to_him' => 'These numbers are now on his screen as cards. Do not repeat them: say what matters in one or two sentences.',
+            'rows' => $total, 'totals' => $amounts, 'split' => $groups,
+            'missing' => array_map(fn (array $gap): array => ['label' => $gap['label'], 'count' => $gap['count'], 'examples' => array_column($gap['records'], 'label')], $missing)];
+    }
+
+    /**
+     * @param  list<array{field: string, value: mixed}>  $values
+     * @return array<string, mixed>
+     */
+    public function fill(array $values): array
+    {
+        if (! $this->page?->hasForm()) {
+            return ['error' => 'No form is open. Use open_page with create or edit, and give it the fields.'];
+        }
+
+        [$reply, $done, $problems] = self::fillReply($this->page, $values);
+        $this->session->push($reply);
+
+        return ['filled' => $done, 'problems' => $problems, 'note' => 'He sees the filled fields. Nothing is saved: he checks and saves, unless he asked you to save.'];
+    }
+
+    /**
+     * @param  list<array{field: string, value: mixed}>  $values
+     * @return array{0: Reply, 1: list<string>, 2: list<string>}
+     */
+    public static function fillReply(OpenPage $page, array $values): array
+    {
+        $fill = $done = $problems = [];
+
+        foreach ($values as $item) {
+            $field = $page->field((string) ($item['field'] ?? ''));
+
+            if ($field === null) {
+                $problems[] = __('There is no field “:field” here.', ['field' => $item['field'] ?? '']);
+
+                continue;
+            }
+
+            $typed = is_bool($item['value'] ?? '') ? ($item['value'] ? 'yes' : 'no') : (string) ($item['value'] ?? '');
+            [$value, $problem] = FieldValue::read($field, $typed);
+
+            if ($problem !== null) {
+                $problems[] = $problem;
+
+                continue;
+            }
+
+            $fill[] = ['path' => $field->getStatePath(), 'value' => $value, 'live' => $field->isLive() || $field->isLiveOnBlur()];
+            $done[] = ['label' => OpenPage::plain($field->getLabel()), 'value' => Str::limit(self::shown($field, $value, $typed), 200), 'state' => 'done'];
+        }
+
+        // Fields that change others go first.
+        usort($fill, fn (array $a, array $b): int => $b['live'] <=> $a['live']);
+
+        $reply = Reply::make();
+        $done === [] ?: $reply->step(__('Fields filled in the open form: :count', ['count' => count($done)]))
+            ->fields(__('Filled in, not saved yet'), $done)->fill($fill, $page->path());
+        $problems === [] ?: $reply->text(implode("\n", $problems));
+
+        return [$reply, array_column($done, 'label'), $problems];
+    }
+
+    /**
+     * Proposes new versions of texts in the open form, each with Accept and Undo.
+     *
+     * @param  list<array{field: string, text: string}>  $texts
+     * @return array<string, mixed>
+     */
+    public function suggest(array $texts): array
+    {
+        if (! $this->page?->hasForm()) {
+            return ['error' => 'No form is open.'];
+        }
+
+        $changes = $problems = [];
+
+        foreach ($texts as $item) {
+            $field = $this->page->field((string) ($item['field'] ?? ''));
+
+            if (! $field instanceof TextInput && ! $field instanceof Textarea || $field->isDisabled()) {
+                $problems[] = 'Cannot propose a text for “'.($item['field'] ?? '').'”: not a plain text field. Write it in your answer instead.';
+
+                continue;
+            }
+
+            $old = (string) $field->getRawState();
+            $new = (string) ($item['text'] ?? '');
+
+            if ($new !== '' && $new !== $old) {
+                $changes[] = ['path' => $field->getStatePath(), 'label' => OpenPage::plain($field->getLabel()), 'old' => $old, 'new' => $new, 'diff' => TextDiff::words($old, $new)];
+            }
+        }
+
+        $changes === [] ?: $this->session->push(Reply::make()->step(__('Text fields checked: :count', ['count' => count($texts)]))->changes($changes));
+
+        return ['proposed' => array_column($changes, 'label'), 'problems' => $problems, 'note' => 'He sees each change marked, with Accept and Undo. Do not repeat the texts.'];
+    }
+
+    /**
+     * @param  list<array{field: string, value: mixed}>  $values  filled in once the form is open
+     * @return array<string, mixed>
+     */
+    public function open(string $page, ?string $record = null, ?string $mode = null, array $values = []): array
+    {
+        $resource = $this->resources->find($page);
+
+        if ($resource === null) {
+            return ['error' => "No page called “{$page}”.", 'pages' => $this->resources->all()->map(fn (string $item): string => $item::getPluralModelLabel())->all()];
+        }
+
+        if ($mode === 'create') {
+            if (! $resource::hasPage('create') || ! $resource::canCreate()) {
+                return ['error' => 'He cannot create this from a page.'];
+            }
+
+            return $this->goTo($resource::getUrl('create'), __('New :item', ['item' => $resource::getModelLabel()]), $values);
+        }
+
+        if (blank($record)) {
+            return $this->goTo($resource::getUrl(), OpenPage::plain($resource::getPluralModelLabel()));
+        }
+
+        $found = $this->resources->records($resource, $record);
+
+        if ($found->count() !== 1) {
+            return $found->isEmpty()
+                ? ['error' => "Nothing matches “{$record}”."]
+                : ['error' => 'Several match. Ask him which one.', 'matches' => $found->map(fn (Model $item): array => ['id' => $item->getKey(), 'title' => OpenPage::plain($resource::getRecordTitle($item))])->values()->all()];
+        }
+
+        $wanted = $mode === 'edit' || $values !== [] ? 'edit' : 'view';
+        $links = collect($this->resources->recordLinks($resource, $found->first()))->keyBy('page');
+        $link = $links->get($wanted) ?? $links->first();
+
+        return $link === null
+            ? ['error' => 'He may not open this record.']
+            : $this->goTo($link['url'], OpenPage::plain($resource::getRecordTitle($found->first())), $values);
+    }
+
+    /** @return array<string, mixed> */
+    public function save(): array
+    {
+        $method = $this->page?->submitMethod();
+
+        if ($method === null) {
+            return ['error' => 'No form that can be saved is open.'];
+        }
+
+        $this->session->push(Reply::make()->step(__('Pressed the form’s save button'))->submit($method, $this->page->path()));
+
+        return ['note' => 'The form is being saved with its own button. He then sees a card with the saved record, or the fields to correct. Do not say it is saved, say you are saving it.'];
+    }
+
+    /** After a real save: what was saved, and where to go from there. */
+    public static function saved(?OpenPage $page): Reply
+    {
+        $resource = $page?->resource();
+        $record = $page?->record();
+        $resources = new Resources;
+
+        if ($resource === null || $record === null) {
+            return Reply::make(__('Saved.'))->view($resource ? [$resources->listLink($resource)] : []);
+        }
+
+        $facts = collect($page->entries())->whenEmpty(fn () => $page->fields()
+            ->map(fn (Field $field): array => ['label' => OpenPage::plain($field->getLabel()), 'value' => $page->fieldValue($field)])
+            ->filter(fn (array $fact): bool => filled($fact['value']))->values());
+        $title = OpenPage::plain($resource::getRecordTitle($record));
+
+        return Reply::make()->record(
+            $resource::getModelLabel(), $title, 'heroicon-o-check',
+            $facts->reject(fn (array $fact): bool => $fact['value'] === $title)->take(3)->values()->all(),
+            [...$resources->recordLinks($resource, $record), $resources->listLink($resource)],
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function goTo(string $url, string $label, array $values = []): array
+    {
+        $this->session->push(Reply::make()->step(__('Opened :page', ['page' => $label]))->open($url, $values)
+            ->view([['label' => $label, 'url' => $url, 'icon' => 'heroicon-o-arrow-top-right-on-square']]));
+
+        return ['note' => "“{$label}” opens beside the chat".($values === [] ? '.' : ' and the fields are filled in; he then sees which ones worked. Nothing is saved yet.')];
+    }
+
+    /** @return array<string, mixed> */
+    private function table(OpenPage $page, int $limit, int $skip): array
+    {
+        $columns = $page->columns();
+
+        return [
+            'kind' => 'table',
+            'rows_total' => $page->rows()->count(),
+            'only_ticked_rows' => $page->selectedCount() > 0,
+            'skipped' => $skip,
+            'rows' => $page->rows()->skip($skip)->limit($limit)->get()->map(fn (Model $record): array => [
+                'id' => $record->getKey(),
+                ...$columns->mapWithKeys(fn (Column $column): array => [OpenPage::plain($column->getLabel()) => Str::limit($page->cell($column, $record), 160)])->filter(filled(...))->all(),
+            ])->all(),
+            'note' => 'With his search and filters. An absent column is empty. For counts and totals use show_table_summary, do not add up rows yourself.',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function form(OpenPage $page): array
+    {
+        return [
+            'kind' => 'form',
+            'note' => 'With what he typed and did not save yet.',
+            'fields' => $page->fields()->map(fn (Field $field): array => array_filter([
+                'field' => $field->getName(),
+                'label' => OpenPage::plain($field->getLabel()),
+                'type' => Str::snake(class_basename($field), ' '),
+                'value' => $field instanceof TextInput || $field instanceof Textarea ? Str::limit((string) $field->getRawState(), 6000) : $page->fieldValue($field, 6000),
+                'options' => $this->options($field),
+                'required' => $field->isRequired(),
+                'read_only' => $field->isDisabled(),
+            ], fn (mixed $value): bool => ! in_array($value, [null, false, '', []], true)))->values()->all(),
+            'missing' => $page->missingFields()->map(fn (Field $field): string => OpenPage::plain($field->getLabel()))->values()->all(),
+        ];
+    }
+
+    /** @return list<string> */
+    private function options(Field $field): array
+    {
+        if (! $field instanceof Select && ! $field instanceof Radio && ! $field instanceof ToggleButtons) {
+            return [];
+        }
+
+        $options = collect($field->getOptions())->flatten()->map(OpenPage::plain(...))->values();
+
+        return $options->count() > 40 ? [...$options->take(40)->all(), '… and more, write the name to search'] : $options->all();
+    }
+
+    /** The name of the chosen option, not its key. */
+    private static function shown(Field $field, mixed $value, string $typed): string
+    {
+        if ($field instanceof Select && ! $field->isMultiple()) {
+            $name = collect($field->getOptions())->reduce(fn (?string $found, $option, $key): ?string => $found
+                ?? (is_array($option) ? (isset($option[$value]) ? OpenPage::plain($option[$value]) : null) : ((string) $key === (string) $value ? OpenPage::plain($option) : null)));
+
+            return $name ?? $typed;
+        }
+
+        return is_scalar($value) && ! is_bool($value) ? (string) $value : $typed;
+    }
+
+    private function name(OpenPage $page, Model $record): string
+    {
+        $resource = $page->resource();
+        $name = $resource !== null && $record instanceof ($resource::getModel()) ? OpenPage::plain($resource::getRecordTitle($record)) : '';
+        $first = $page->columns()->first();
+
+        // A first name alone is not enough when the table shows the full one.
+        $shown = $first === null || $first instanceof ViewColumn ? '' : $page->cell($first, $record);
+
+        return Str::limit(str_contains($shown, $name) && $shown !== '' ? $shown : $name, 40) ?: '#'.$record->getKey();
+    }
+
+    private function editUrl(OpenPage $page, Model $record): ?string
+    {
+        $resource = $page->resource();
+
+        if ($resource === null || ! $record instanceof ($resource::getModel())) {
+            return null;
+        }
+
+        $links = collect($this->resources->recordLinks($resource, $record))->keyBy('page');
+
+        return ($links->get('edit') ?? $links->first())['url'] ?? null;
+    }
+}

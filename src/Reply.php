@@ -17,21 +17,10 @@ class Reply
     /** Set when the answer comes later (Engines\Deferred). */
     public ?string $pending = null;
 
-    /** False when a fixed-phrase engine could not make sense of the message, so another engine may try. */
-    public bool $understood = true;
-
     public static function pending(string $token): self
     {
         $reply = new self;
         $reply->pending = $token;
-
-        return $reply;
-    }
-
-    public static function unsure(string $text): self
-    {
-        $reply = self::make($text);
-        $reply->understood = false;
 
         return $reply;
     }
@@ -73,15 +62,6 @@ class Reply
     }
 
     /**
-     * @param  list<string>  $columns
-     * @param  list<array{cells: list<string>, url: ?string}>  $rows
-     */
-    public function table(array $columns, array $rows, ?string $note = null): self
-    {
-        return $this->block('table', ['columns' => $columns, 'rows' => $rows, 'note' => $note]);
-    }
-
-    /**
      * What a table does not show at a glance: how its rows split, and what is missing in which record.
      *
      * @param  list<array{label: string, parts: list<array{label: string, count: int, percent: int}>}>  $groups
@@ -102,12 +82,6 @@ class Reply
     public function changes(array $changes): self
     {
         return $this->block('changes', ['changes' => $changes]);
-    }
-
-    /** @param  list<array{title: string, hint: string, url: string}>  $links */
-    public function links(array $links): self
-    {
-        return $this->block('links', ['links' => $links]);
     }
 
     /**
@@ -131,24 +105,22 @@ class Reply
         return $this->block('record', ['kind' => $type, 'title' => $title, 'icon' => $icon, 'facts' => $facts, 'links' => array_values(array_filter($links))]);
     }
 
-    /** @param  list<string>  $messages  sent as if typed when clicked */
-    public function buttons(array $messages): self
+    /**
+     * Opens a page without a full reload.
+     *
+     * @param  list<array{field: string, value: mixed}>  $fill  put in its form once it is open
+     */
+    public function open(string $url, array $fill = []): self
     {
-        return $this->block('buttons', ['messages' => $messages]);
-    }
-
-    /** Opens a page without a full reload; $then is sent as a message once it is open. */
-    public function open(string $url, ?string $then = null): self
-    {
-        $this->actions[] = ['type' => 'open', 'url' => $url, 'then' => $then];
+        $this->actions[] = ['type' => 'open', 'url' => $url, 'fill' => $fill];
 
         return $this;
     }
 
     /** @param  list<array{path: string, value: mixed}>  $fields  in order: a field others depend on comes first */
-    public function fill(array $fields): self
+    public function fill(array $fields, ?string $path = null): self
     {
-        $this->actions[] = ['type' => 'fill', 'fields' => $fields];
+        $this->actions[] = ['type' => 'fill', 'fields' => $fields, 'path' => $path];
 
         return $this;
     }
@@ -160,10 +132,10 @@ class Reply
         return $this;
     }
 
-    /** Presses the form's own button; $then is sent once it really saved. */
-    public function submit(string $method, ?string $then = null): self
+    /** Presses the form's own button; then the chat shows what was saved. */
+    public function submit(string $method, ?string $path = null): self
     {
-        $this->actions[] = ['type' => 'submit', 'method' => $method, 'then' => $then];
+        $this->actions[] = ['type' => 'submit', 'method' => $method, 'path' => $path];
 
         return $this;
     }

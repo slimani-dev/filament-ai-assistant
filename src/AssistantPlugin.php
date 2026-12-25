@@ -10,14 +10,13 @@ use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
 use Slimani\Assistant\Engines\Engine;
-use Slimani\Assistant\Engines\ScriptedEngine;
 
 class AssistantPlugin implements Plugin
 {
     use EvaluatesClosures;
 
     /** @var class-string<Engine> */
-    protected string $engine = ScriptedEngine::class;
+    protected string $engine;
 
     protected bool|Closure $visible = true;
 
@@ -37,7 +36,7 @@ class AssistantPlugin implements Plugin
         return 'filament-assistant';
     }
 
-    /** @param  class-string<Engine>  $engine  what understands the messages; the tools and the chat stay the same */
+    /** @param  class-string<Engine>  $engine  the AI that answers: what understands the messages; the tools and the chat stay the same */
     public function engine(string $engine): static
     {
         $this->engine = $engine;

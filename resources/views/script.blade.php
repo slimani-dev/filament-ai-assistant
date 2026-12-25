@@ -44,8 +44,8 @@
         },
         values(page) { return JSON.stringify(page?.__instance.ephemeral.data ?? null); },
         selected() { return [...document.querySelectorAll('.fi-page .fi-ta-record-checkbox:checked')].map((box) => box.value); },
-        async state() {
-            const page = this.reading ? this.page() : null;
+        async state(always = false) {
+            const page = this.reading || always ? this.page() : null;
             if (! page) return [null, []];
             // Send what was typed but not synced yet, so the server sees the form as it is now.
             if (JSON.stringify(page.__instance.ephemeral) !== JSON.stringify(page.__instance.canonical)) await page.$commit();
@@ -60,44 +60,57 @@
             this.show();
             this.here = location.href;
             this.clean = this.values(this.page());
-            await this.look();
-            const then = this.then;
+            const next = this.then;
             this.then = null;
-            // A fast page can arrive before the message that opened it is finished.
-            while (then && this.busy) await new Promise((done) => setTimeout(done, 50));
-            if (then) await this.send(then, true);
+            if (next) await next();
+            await this.look();
         },
 
         // --- Messages ----------------------------------------------------------------------
-        async send(text, quiet = false) {
+        async send(text) {
             text = (text ?? '').trim();
             if (! text || this.busy) return;
             this.busy = true;
-            this.sent = quiet ? '' : text;
-            if (! quiet) this.draft = '';
+            this.sent = text;
+            this.draft = '';
             this.$nextTick(() => { this.$refs.prompt.style.height = 'auto'; this.down(); });
             try {
-                const actions = await $wire.ask(text, ...await this.state(), quiet);
-                for (const action of actions ?? []) await this.run(action);
+                await $wire.ask(text, ...await this.state(), location.href);
             } finally {
                 this.busy = false;
                 this.sent = '';
-                this.lookSoon();
             }
+        },
+        async answered(actions) {
+            for (const action of actions ?? []) await this.run(action);
+            // It may have changed what the page shows.
+            if (! actions?.length) await this.refresh();
         },
 
         // --- What the assistant may do to the page -----------------------------------------
         async run(action) {
-            if (action.type === 'open') { this.wide = false; this.then = action.then; Livewire.navigate(action.url); }
+            if (action.path && action.path !== location.pathname) {
+                new FilamentNotification().title(@js(__('You left the page this was for'))).body(@js(__('Nothing was changed. Ask me again there.'))).warning().send();
+                return;
+            }
             // On a phone the panel covers the page: step aside to show the result.
-            if (['open', 'fill', 'submit'].includes(action.type) && ! action.then && window.innerWidth < 1024 && this.open) this.toggle();
+            if (window.innerWidth < 1024 && this.open) this.toggle();
+            if (action.type === 'open') this.go(action);
             if (action.type === 'fill') for (const field of action.fields) await this.set(field.path, field.value);
             if (action.type === 'submit') await this.submit(action);
-            if (action.type === 'refresh') await this.refresh();
+        },
+        go(action) {
+            this.wide = false;
+            if (action.fill.length) this.then = async () => {
+                const [snapshot] = await this.state(true);
+                for (const step of await $wire.fillOpened(action.fill, snapshot, location.href)) await this.run(step);
+            };
+            Livewire.navigate(action.url);
         },
         async submit(action) {
             const page = this.page(), from = location.href;
-            this.then = action.then;
+            const saved = async () => { const [snapshot] = await this.state(true); await $wire.saved(snapshot); };
+            this.then = saved;
             await page[action.method]();
             // Creating moves to the new record, and arrived() goes on from there. Editing stays here.
             await new Promise((done) => setTimeout(done, 600));
@@ -106,7 +119,7 @@
             const wrong = document.querySelector('.fi-page .fi-fo-field-wrp-error-message');
             if (wrong) return wrong.scrollIntoView({ block: 'center', behavior: 'smooth' });
             this.clean = this.values(page);
-            setTimeout(() => this.send(action.then, true), 50);
+            await saved();
         },
         async set(path, value) {
             await this.page().$set(path, value);
@@ -127,13 +140,10 @@
             await this.set(path, to);
             return true;
         },
-        async refresh(quiet = false) {
+        async refresh() {
             const page = this.page();
-            if (page && this.clean !== 'null' && this.values(page) !== this.clean) {
-                if (quiet) return;
-                new FilamentNotification().title(@js(__('Your unsaved changes were kept'))).body(@js(__('Save or reload the page to see the latest version.'))).warning().send();
-                return;
-            }
+            // Never over something typed and not saved.
+            if (page && this.clean !== 'null' && this.values(page) !== this.clean) return;
             await Promise.all([...document.querySelectorAll('.fi-page')].flatMap((el) => [el.closest('[wire\\:id]'), ...el.querySelectorAll('[wire\\:id]')])
                 .filter((el, i, all) => el && all.indexOf(el) === i).map((el) => Livewire.find(el.getAttribute('wire:id')).$refresh()));
         },

@@ -3,7 +3,6 @@
 namespace Slimani\Assistant\Support;
 
 use Filament\Facades\Filament;
-use Filament\GlobalSearch\GlobalSearchResult;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
@@ -26,6 +25,31 @@ class Resources
         ]);
     }
 
+    /**
+     * Records by id or by what their title contains; one exact title wins.
+     *
+     * @param  class-string  $resource
+     * @return Collection<int, Model>
+     */
+    public function records(string $resource, string $wanted): Collection
+    {
+        $query = fn () => $resource::getEloquentQuery();
+        $title = $resource::getRecordTitleAttribute();
+
+        if (ctype_digit($wanted) && $record = $query()->find((int) $wanted)) {
+            return collect([$record]);
+        }
+
+        if ($title === null || ! Schema::hasColumn((new ($resource::getModel()))->getTable(), $title)) {
+            return collect();
+        }
+
+        $found = $query()->where($title, 'like', '%'.str_replace(['%', '_'], ' ', $wanted).'%')->limit(6)->get()->toBase();
+        $exact = $found->filter(fn (Model $record): bool => mb_strtolower(OpenPage::plain($record->getAttribute($title))) === mb_strtolower($wanted));
+
+        return $exact->count() === 1 ? $exact->values() : $found;
+    }
+
     /** @return array{label: string, url: string, icon: string} */
     public function listLink(string $resource): array
     {
@@ -37,9 +61,9 @@ class Resources
     {
         return array_values(array_filter([
             $resource::hasPage('view') && $resource::canView($record)
-                ? ['label' => __('View :item', ['item' => $resource::getModelLabel()]), 'url' => $resource::getUrl('view', ['record' => $record]), 'icon' => 'heroicon-o-eye'] : null,
+                ? ['page' => 'view', 'label' => __('View :item', ['item' => $resource::getModelLabel()]), 'url' => $resource::getUrl('view', ['record' => $record]), 'icon' => 'heroicon-o-eye'] : null,
             $resource::hasPage('edit') && $resource::canEdit($record)
-                ? ['label' => __('Edit'), 'url' => $resource::getUrl('edit', ['record' => $record]), 'icon' => 'heroicon-o-pencil-square'] : null,
+                ? ['page' => 'edit', 'label' => __('Edit'), 'url' => $resource::getUrl('edit', ['record' => $record]), 'icon' => 'heroicon-o-pencil-square'] : null,
         ]));
     }
 
@@ -82,15 +106,5 @@ class Resources
         // Records can also be created by something else at the same moment: what the answer names comes first.
         return ($named === [] ? collect($new) : collect($named)->sortBy('at')->map(fn (array $link): array => array_diff_key($link, ['at' => true])))
             ->unique('url')->take($limit)->values()->all();
-    }
-
-    /** @return list<array{title: string, hint: string, url: string}> */
-    public function search(string $text, int $limit = 8): array
-    {
-        return collect(Filament::getGlobalSearchProvider()->getResults($text)?->getCategories() ?? [])
-            ->flatMap(fn (iterable $results, string $category): array => collect($results)->map(fn (GlobalSearchResult $result): array => [
-                'title' => OpenPage::plain($result->title), 'hint' => $category, 'url' => $result->url,
-            ])->all())
-            ->take($limit)->values()->all();
     }
 }

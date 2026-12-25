@@ -2,11 +2,12 @@
 
 namespace Slimani\Assistant\Support;
 
+use Filament\Forms\Components\Builder as BuilderField;
+use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\Entry;
@@ -38,10 +39,10 @@ use function Livewire\trigger;
 class OpenPage
 {
     /** @param  list<string>  $selected */
-    private function __construct(public readonly Component $component, private readonly array $selected) {}
+    private function __construct(public readonly Component $component, private readonly array $selected, private readonly ?string $url = null) {}
 
     /** @param  list<string>  $selected  keys of the ticked table rows */
-    public static function fromSnapshot(?string $snapshot, array $selected = []): ?self
+    public static function fromSnapshot(?string $snapshot, array $selected = [], ?string $url = null): ?self
     {
         $state = json_decode((string) $snapshot, true);
 
@@ -52,7 +53,7 @@ class OpenPage
         [$component, $context] = app(HandleComponents::class)->fromSnapshot($state);
         trigger('hydrate', $component, $state['memo'], $context);
 
-        $page = new self($component, $selected);
+        $page = new self($component, $selected, $url);
 
         return $page->isAllowed() ? $page : null;
     }
@@ -80,12 +81,10 @@ class OpenPage
         return self::plain($title);
     }
 
-    /** The address of the open page with its filters, when it belongs to this site. */
-    public function url(): ?string
+    /** Where the page is, so nothing is filled in on another one. */
+    public function path(): ?string
     {
-        $url = (string) request()->headers->get('referer');
-
-        return parse_url($url, PHP_URL_HOST) === request()->getHost() ? $url : null;
+        return $this->url === null ? null : parse_url($this->url, PHP_URL_PATH);
     }
 
     /** @return class-string|null */
@@ -250,7 +249,7 @@ class OpenPage
         $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('form') : null;
 
         return collect($schema?->getFlatFields() ?? [])
-            ->filter(fn (Field $field): bool => ! self::isSecret($field) && filled(self::plain($field->getLabel())))
+            ->filter(fn (Field $field): bool => ! self::isSecret($field) && ! self::isInsideBuilder($field) && filled(self::plain($field->getLabel())))
             ->keyBy(fn (Field $field): string => $field->getStatePath());
     }
 
@@ -259,7 +258,7 @@ class OpenPage
         return self::match($this->fields(), $label, fn (Field $field): array => [self::plain($field->getLabel()), $field->getName()]);
     }
 
-    public function fieldValue(Field $field): string
+    public function fieldValue(Field $field, int $limit = 200): string
     {
         $state = $field->getRawState();
 
@@ -267,7 +266,7 @@ class OpenPage
             $field instanceof Select && ! $field->isMultiple() => blank($state) ? '' : self::plain($field->getOptionLabel()),
             $field instanceof Select => self::plain(implode(', ', $field->getOptionLabels())),
             $field instanceof Toggle => $state ? __('Yes') : __('No'),
-            $field instanceof RichEditor => Str::limit(self::plain($field->getState()), 200),
+            $field instanceof RichEditor => Str::limit(self::plain($field->getState()), $limit),
             $field instanceof Repeater => __('Lines: :count', ['count' => count((array) $state)]),
             is_array($state) => __('Items: :count', ['count' => count(array_filter($state))]),
             default => self::plain($state),
@@ -278,17 +277,6 @@ class OpenPage
     public function missingFields(): Collection
     {
         return $this->fields()->filter(fn (Field $field): bool => $field->isRequired() && ! $field->isDisabled() && blank($field->getRawState()));
-    }
-
-    /** @return Collection<string, Field>  plain text the proofreader may touch */
-    public function textFields(): Collection
-    {
-        return $this->fields()->filter(fn (Field $field): bool => ! $field->isDisabled() && match (true) {
-            $field instanceof Textarea => true,
-            $field instanceof TextInput => $field->getType() === 'text' && ! $field->isNumeric()
-                && ! preg_match('/slug|code|number|reference|url|link|email|phone|token|key/i', $field->getName()),
-            default => false,
-        });
     }
 
     // --- View pages --------------------------------------------------------------------------
@@ -311,7 +299,7 @@ class OpenPage
         $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('infolist') : null;
 
         return collect($schema?->getFlatComponents() ?? [])
-            ->filter(fn ($entry): bool => $entry instanceof Entry && ! preg_match('/password|secret|token|credential/i', $entry->getName()))
+            ->filter(fn ($entry): bool => $entry instanceof Entry && ! self::isNested($entry->getState()) && ! preg_match('/password|secret|token|credential/i', $entry->getName()))
             ->map(function (Entry $entry): array {
                 $state = $entry->getState();
                 $value = collect(is_iterable($state) ? $state : [$state])
@@ -325,6 +313,24 @@ class OpenPage
     }
 
     // -----------------------------------------------------------------------------------------
+
+    /** Blocks of a page builder can hold anything, passwords included: they are never read. */
+    private static function isInsideBuilder(Field $field): bool
+    {
+        for ($parent = $field->getContainer()->getParentComponent(); $parent !== null; $parent = $parent->getContainer()->getParentComponent()) {
+            if ($parent instanceof Block || $parent instanceof BuilderField) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Lists of blocks or rows are not a value to show, and may hold secrets. */
+    private static function isNested(mixed $state): bool
+    {
+        return is_iterable($state) && collect($state)->contains(fn (mixed $item): bool => is_array($item));
+    }
 
     private static function isSecret(Field $field): bool
     {
