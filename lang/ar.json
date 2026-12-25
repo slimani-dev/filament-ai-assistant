@@ -74,5 +74,7 @@
     "form": "نموذج",
     "rows: :count": "الصفوف: :count",
     "ticked: :count": "المحددة: :count",
-    "Drag to resize": "اسحب لتغيير العرض"
+    "Drag to resize": "اسحب لتغيير العرض",
+    "Settings": "الإعدادات",
+    "Back to the chat": "العودة إلى المحادثة"
 }

@@ -275,6 +275,7 @@ class AssistantPanel extends Component
         $conversations = $this->conversations();
 
         return view('filament-assistant::panel', [
+            'settings' => AssistantPlugin::get()->getSettings(),
             'conversations' => array_map(fn (array $conversation): string => $conversation['title'], $conversations),
             'waiting' => collect($conversations[$this->current]['messages'] ?? [])->contains(fn (array $message): bool => ($message['pending'] ?? null) !== null),
             'messages' => $conversations[$this->current]['messages'] ?? [],

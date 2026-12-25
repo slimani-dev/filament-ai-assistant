@@ -9,6 +9,7 @@ use Filament\Panel;
 use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
+use Livewire\Component;
 use Slimani\Assistant\Engines\Engine;
 
 class AssistantPlugin implements Plugin
@@ -19,6 +20,9 @@ class AssistantPlugin implements Plugin
     protected string $engine;
 
     protected bool|Closure $visible = true;
+
+    /** @var class-string<Component>|null */
+    protected ?string $settings = null;
 
     public static function make(): static
     {
@@ -47,6 +51,19 @@ class AssistantPlugin implements Plugin
     public function getEngine(): Engine
     {
         return app($this->engine);
+    }
+
+    /** @param  class-string<Component>  $component  opened by the gear at the top of the chat */
+    public function settings(string $component): static
+    {
+        $this->settings = $component;
+
+        return $this;
+    }
+
+    public function getSettings(): ?string
+    {
+        return $this->settings;
     }
 
     public function visible(bool|Closure $condition = true): static

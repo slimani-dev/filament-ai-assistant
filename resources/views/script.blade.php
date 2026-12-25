@@ -6,6 +6,7 @@
         files: [],
         dragging: false,
         menu: false,
+        settings: false,
         wide: false,
         sent: '',
         draft: '',

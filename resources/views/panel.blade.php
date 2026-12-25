@@ -1,5 +1,5 @@
 <div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)" x-on:sla-act.window="act($event.detail)"
-    x-on:keydown.escape.window="if (menu) menu = false; else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
+    x-on:keydown.escape.window="if (menu) menu = false; else if (settings) { if (! document.querySelector('.fi-modal.fi-modal-open')) settings = false; } else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
         x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')">
         <div class="sla-edge" role="separator" aria-orientation="vertical" tabindex="0" title="{{ __('Drag to resize') }}" aria-label="{{ __('Drag to resize') }}" x-show="! wide" :class="resizing && 'sla-moving'"
@@ -13,7 +13,7 @@
                 <div class="sla-menu-list" x-show="menu" x-cloak x-transition.opacity.duration.100ms>
                     @forelse ($conversations as $id => $title)
                         <div wire:key="c-{{ $id }}" @class(['sla-current' => $id === $current])>
-                            <button type="button" dir="auto" x-on:click="menu = false; $wire.choose('{{ $id }}')">{{ $title }}</button>
+                            <button type="button" dir="auto" x-on:click="menu = settings = false; $wire.choose('{{ $id }}')">{{ $title }}</button>
                             <button type="button" wire:click="forget('{{ $id }}')" title="{{ __('Delete') }}" aria-label="{{ __('Delete conversation') }}"><x-filament::icon icon="heroicon-o-trash" /></button>
                         </div>
                     @empty
@@ -21,12 +21,22 @@
                     @endforelse
                 </div>
             </div>
-            <button type="button" x-on:click="$wire.start(); $refs.prompt.focus()" title="{{ __('New conversation') }}" aria-label="{{ __('New conversation') }}"><x-filament::icon icon="heroicon-o-plus" /></button>
+            <button type="button" x-on:click="settings = false; $wire.start(); $refs.prompt.focus()" title="{{ __('New conversation') }}" aria-label="{{ __('New conversation') }}"><x-filament::icon icon="heroicon-o-plus" /></button>
+            @if ($settings)
+                <button type="button" x-on:click="settings = ! settings; menu = false" title="{{ __('Settings') }}" aria-label="{{ __('Settings') }}" :aria-expanded="settings"><x-filament::icon icon="heroicon-o-cog-6-tooth" /></button>
+            @endif
             <button type="button" class="sla-expand" x-on:click="wide = ! wide" title="{{ __('Full width') }}" aria-label="{{ __('Full width') }}" :aria-pressed="wide"><x-filament::icon icon="heroicon-o-arrows-pointing-out" /></button>
             <button type="button" x-on:click="toggle()" title="{{ __('Close') }}" aria-label="{{ __('Close') }}"><x-filament::icon icon="heroicon-o-x-mark" /></button>
         </header>
 
-        <div class="sla-body" x-ref="body">
+        @if ($settings)
+            <section class="sla-settings" x-show="settings" x-cloak aria-label="{{ __('Settings') }}">
+                <button type="button" class="sla-back" x-on:click="settings = false"><x-filament::icon icon="heroicon-m-arrow-left" />{{ __('Back to the chat') }}</button>
+                @livewire($settings, ['lazy' => true], key('sla-settings'))
+            </section>
+        @endif
+
+        <div class="sla-body" x-ref="body" x-show="! settings">
             @if ($messages === [])
                 <div class="sla-empty" x-show="! busy">
                     <span class="sla-orb" aria-hidden="true"><x-filament::icon icon="heroicon-s-sparkles" /></span>
@@ -72,7 +82,7 @@
             <div class="sla-working" x-show="busy" x-cloak role="status"><i></i> {{ __('Working…') }}</div>
         </div>
 
-        <footer class="sla-foot">
+        <footer class="sla-foot" x-show="! settings">
             <form class="sla-composer" x-on:submit.prevent="send(draft)" :class="dragging && 'sla-drop'"
                 x-on:dragover.prevent="dragging = true" x-on:dragleave="dragging = false" x-on:drop.prevent="dragging = false; attach($event.dataTransfer.files)">
                 <div class="sla-files" x-show="files.length" x-cloak>

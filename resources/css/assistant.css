@@ -195,3 +195,11 @@
 .sla-gaps :is(p a, p span) { max-width: 100%; padding: .2rem .6rem; border: 1px solid var(--sla-line); border-radius: .6rem; font-size: .8rem; }
 .sla-gaps a:hover { border-color: var(--sla-accent); color: var(--sla-accent); }
 .sla-gaps small { color: var(--sla-dim); }
+/* The settings take the place of the chat. */
+.sla-settings { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: .75rem 1rem 0; background: var(--sla-bg); }
+.sla-wide .sla-settings > * { max-width: 48rem; margin-inline: auto; }
+.sla-back { display: flex; align-items: center; gap: .4rem; margin-block-end: .5rem; padding: .3rem 0; color: var(--sla-dim); font-size: .8rem; }
+.sla-back:hover { color: var(--sla-text); }
+[dir='rtl'] .sla-back svg { rotate: 180deg; }
+.sla-setup > footer { position: sticky; inset-block-end: 0; z-index: 2; display: flex; margin-block-start: 1.25rem; padding-block: .75rem 1rem; background: var(--sla-bg); border-block-start: 1px solid var(--sla-line); }
+.sla-setup > footer > button { flex: 1; }
