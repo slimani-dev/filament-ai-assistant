@@ -2,7 +2,9 @@
 
 namespace Slimani\Assistant\Livewire;
 
+use Filament\Facades\Filament;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -12,8 +14,6 @@ use Slimani\Assistant\Support\Resources;
 
 class AssistantPanel extends Component
 {
-    private const string SESSION = 'filament-assistant.conversations';
-
     /** The open conversation; empty for a new one. */
     #[Locked]
     public string $current = '';
@@ -63,7 +63,7 @@ class AssistantPanel extends Component
         unset($conversations[$this->current]);
 
         // Newest first, the last ten.
-        session()->put(self::SESSION, array_slice([$this->current => $conversation, ...$conversations], 0, 10, true));
+        $this->store(array_slice([$this->current => $conversation, ...$conversations], 0, 10, true));
 
         return $reply->actions;
     }
@@ -74,7 +74,6 @@ class AssistantPanel extends Component
      */
     public function look(?string $snapshot = null, array $selected = []): array
     {
-        $this->skipRender();
         $page = $this->page($snapshot, $selected);
 
         return [
@@ -102,7 +101,7 @@ class AssistantPanel extends Component
 
     public function forget(string $id): void
     {
-        session()->put(self::SESSION, array_diff_key($this->conversations(), [$id => true]));
+        $this->store(array_diff_key($this->conversations(), [$id => true]));
 
         if ($this->current === $id) {
             $this->current = '';
@@ -112,7 +111,18 @@ class AssistantPanel extends Component
     /** @return array<string, array{title: string, messages: list<array<string, mixed>>}> */
     private function conversations(): array
     {
-        return session(self::SESSION, []);
+        return Cache::get($this->key(), []);
+    }
+
+    /** Not in the session: two requests at once would overwrite each other there. */
+    private function store(array $conversations): void
+    {
+        Cache::put($this->key(), $conversations, now()->addDays(30));
+    }
+
+    private function key(): string
+    {
+        return 'filament-assistant.'.Filament::getCurrentOrDefaultPanel()->getId().'.'.Filament::auth()->id();
     }
 
     /** @param  list<string>  $selected */
