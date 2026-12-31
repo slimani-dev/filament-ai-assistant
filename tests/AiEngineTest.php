@@ -19,6 +19,7 @@ use Slimani\AiAssistant\Jobs\AnswerMessage;
 use Slimani\AiAssistant\Livewire\AssistantPanel;
 use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Support\PageSession;
+use Slimani\AiAssistant\Tests\Fixtures\HelpDeskAgent;
 use Slimani\AiAssistant\Tests\Fixtures\Models\Team;
 use Slimani\AiAssistant\Tests\Fixtures\Models\Ticket;
 use Slimani\AiAssistant\Tests\Fixtures\Models\User;
@@ -215,6 +216,24 @@ it('shows the suggestions of a page only while it is open', function () {
     Livewire::test(AssistantPanel::class)->assertSee('sla-cards', false)->assertSee('sla-quick', false)
         ->call('ask', 'hi')->call('poll')->assertSee('Hello.')->assertDontSee('sla-cards', false)->assertSee('sla-quick', false);
 });
+
+it('does what the page is for with a file that comes without a word', function (string $name, string $content, string $text, bool $known) {
+    Storage::fake('local');
+    AssistantPlugin::get()->agent(HelpDeskAgent::class);
+    HelpDeskAgent::fake([new ToolCall('c1', 'LoadSkill', ['name' => 'read-invoice']), new ToolCall('c2', 'take_file', []), 'Filled.']);
+    $create = json_encode(Livewire::test(CreateTicket::class)->snapshot);
+    $panel = Livewire::test(AssistantPanel::class)->set('files', [UploadedFile::fake()->createWithContent($name, $content)])
+        ->call('ask', $text, $create, [], TicketResource::getUrl('create'))->call('poll')->assertSee('Filled.')->assertSee($known ? 'Read the invoice' : $name);
+
+    HelpDeskAgent::assertPrompted(fn ($prompt): bool => str_contains($prompt->prompt, 'First load the skill “read-invoice”') === $known);
+    $kept = Conversation::query()->sole()->messages()->get()->toJson();
+    expect($kept)->toContain('Copy the amount as it is written');
+    $panel->assertDispatched('sla-answered', fn (string $event, array $data): bool => $data['actions'][0]['fields'][0] === ['path' => 'data.title', 'value' => $name]);
+})->with([
+    'its type' => ['invoice.pdf', '%PDF-1.4 x', '', true],
+    'with words' => ['invoice.pdf', '%PDF-1.4 x', 'What is this?', false],
+    'another type' => ['list.csv', "a,b\n1,2", '', false],
+]);
 
 it('has every text in French and Arabic', function (string $locale) {
     $files = new RegexIterator(new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__))), '~/(src|resources/views)/.*\.php$~');

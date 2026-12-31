@@ -26,6 +26,7 @@ use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Support\Answer;
 use Slimani\AiAssistant\Support\Attachments;
 use Slimani\AiAssistant\Support\PageSession;
+use Slimani\AiAssistant\Support\Suggestions;
 use Throwable;
 
 /** Asks the model, as the user who wrote the message: same panel, same tenant, same permissions. */
@@ -88,7 +89,9 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
 
         $this->asUser(function () use ($answer): void {
             $session = PageSession::find($this->token);
-            $session === null || app()->instance(PageTools::class, new PageTools($session));
+            // After a yes this is a new job, for the same message.
+            $this->approved === null ? $answer->update(['files' => $this->files]) : $this->files = $answer->get('files') ?? [];
+            $session === null || app()->instance(PageTools::class, new PageTools($session, files: Attachments::stored($this->files)));
 
             try {
                 $this->ask($answer);
@@ -117,9 +120,11 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
         $memory = AiEngine::memory($this->owner, (string) $answer->get('conversation'));
         $agent = app(AssistantPlugin::get()->getAgent())->continueOrStart(Cache::get($memory), as: $this->user);
 
+        $skill = $this->approved === null ? Suggestions::on(PageSession::find($this->token)?->page())->skill($this->message) : null;
+
         $response = $agent->prompt(
             match ($this->approved) {
-                null => Attachments::prompt($this->message, $this->files),
+                null => Attachments::prompt($this->message.($skill === null ? '' : "\n\n(First load the skill “{$skill}”, then follow it.)"), $this->files),
                 true => Decision::approveAll(),
                 false => Decision::rejectAll('The user said no. Do not try again unless asked.'),
             },

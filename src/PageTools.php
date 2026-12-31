@@ -35,7 +35,8 @@ class PageTools
 
     private ?OpenPage $page;
 
-    public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources)
+    /** @param  list<array{disk: string, path: string, name: string, mime: string}>  $files  sent with the message */
+    public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources, private readonly array $files = [])
     {
         $this->page = $session->page();
     }
@@ -73,9 +74,55 @@ class PageTools
      */
     public function state(string $field): mixed
     {
+        return $this->exactly($field)?->getRawState();
+    }
+
+    /**
+     * For your own tools: puts a value in a field of the open form as the form keeps it, for fields fill() cannot do,
+     * such as a file. Nothing is checked, so never pass on what the model wrote: give what your tool made or looked up.
+     *
+     * @param  ?string  $shown  the value in words, for the chat
+     * @return array<string, mixed>
+     */
+    public function set(string $field, mixed $state, ?string $shown = null): array
+    {
+        $item = $this->exactly($field);
+
+        if ($item === null || $item->isDisabled()) {
+            return ['error' => "There is no field “{$field}” in the open form that can be changed."];
+        }
+
+        [$path, $label, $old] = [$item->getStatePath(), OpenPage::plain($item->getLabel()), $item->getRawState()];
+        $reply = Reply::make()->step(__('Fields filled in the open form: :count', ['count' => 1]))
+            ->fields(__('Filled in, not saved yet'), [['label' => $label, 'value' => Str::limit($shown ?? $this->page->valueText($item, $state), 200), 'state' => 'done']]);
+        $how = $this->session->act(Reply::make()->fill([['path' => $path, 'value' => $state]], $this->page->path())->actions);
+        $this->page = $this->session->page();
+
+        // Changed by the user meanwhile: the browser left it and shows ours as a proposal.
+        if ($how === 'done' && $state != $old && $this->page?->fields()->get($path)?->getRawState() == $old) {
+            return ['error' => "“{$label}” was not changed: the user may have changed it meanwhile."];
+        }
+
+        $this->session->push($reply);
+
+        return ['filled' => [$label], 'note' => 'Nothing is saved yet.'] + ($how === 'done' ? [] : ['screen' => self::pending($how)['note']]);
+    }
+
+    /**
+     * For your own tools: the files the user sent with this message.
+     *
+     * @return list<array{disk: string, path: string, name: string, mime: string}>
+     */
+    public function files(): array
+    {
+        return $this->files;
+    }
+
+    private function exactly(string $field): ?Field
+    {
         $fields = $this->page?->fields();
 
-        return ($fields?->get($field) ?? $fields?->first(fn (Field $item): bool => $item->getName() === $field))?->getRawState();
+        return $fields?->get($field) ?? $fields?->first(fn (Field $item): bool => $item->getName() === $field);
     }
 
     /** The open page in short, for the assistant to know from the start. @return array<string, mixed>|null */

@@ -62,6 +62,17 @@ class Attachments
         ));
     }
 
+    /**
+     * For the tools of the app: where the files are.
+     *
+     * @param  list<array{path: string, name: string, mime: string}>  $files
+     * @return list<array{disk: string, path: string, name: string, mime: string}>
+     */
+    public static function stored(array $files): array
+    {
+        return array_map(fn (array $file): array => ['disk' => self::diskName(), ...$file], $files);
+    }
+
     /** Deletes the files of days that are too old. @return int how many days */
     public static function prune(int $days): int
     {

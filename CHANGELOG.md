@@ -2,6 +2,18 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.7.0 - 2026-12-31
+
+### Added
+- `->skills()` on the plugin: skills of `laravel/ai` (folders with a `SKILL.md`, or `Skill` objects).
+- A suggestion can name a `skill`, and the types of `files` it is for: such a file sent without a word runs it, where “Have a look at this.” was sent before.
+- `auto_send` on such a suggestion sends the file as soon as it is dropped. Off by default.
+- `PageTools::files()` and `PageTools::set()` for your own tools: the files of the message, and a value for a field that `fill()` cannot do.
+- Files can be dropped anywhere on the chat, not only on the text box.
+
+### Changed
+- The buttons above the text box wrap when there is no room, instead of running off the edge.
+
 ## v0.6.0 - 2026-12-31
 
 ### Added

@@ -31,7 +31,7 @@ public function assistantContext(): array
 Suggestions that belong to this page: cards on an empty chat, and buttons above the text box. They come before the usual ones, and leave when the user opens another page.
 
 ```php
-/** @return list<array{icon: string, title: string, hint?: string, prompt?: string}> */
+/** @return list<array<string, mixed>> */
 public function assistantSuggestions(): array
 {
     return [[
@@ -43,7 +43,7 @@ public function assistantSuggestions(): array
 }
 ```
 
-`prompt` is what is sent; without it, the title. For suggestions on every page, use `->suggestions()` on the plugin.
+`prompt` is what is sent; without it, the title. `skill`, `files` and `auto_send` are for [skills](skills.md). For suggestions on every page, use `->suggestions()` on the plugin.
 
 ### `assistantControls()`
 

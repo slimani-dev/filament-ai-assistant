@@ -90,6 +90,16 @@ Cards on an empty chat, and small buttons above the text box all the time. They 
 
 For one page only, put them on that page: [`assistantSuggestions()`](docs/pages.md#assistantsuggestions).
 
+### Skills
+
+Longer instructions for one kind of work, which the assistant reads only when it needs them. They are [skills of laravel/ai](https://laravel.com/docs/ai): a folder with a `SKILL.md`.
+
+```php
+->skills(resource_path('skills'))
+```
+
+A page can offer one as a suggestion, and use it for files that are dropped without a word: [Skills](docs/skills.md).
+
 Queue, time limit and file disk are in the config:
 
 ```bash

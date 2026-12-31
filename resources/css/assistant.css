@@ -118,10 +118,10 @@ body:has(.fi-modal.fi-modal-open) .sla-float { display: flex; }
 .sla-chips button:hover { border-color: var(--sla-accent); color: var(--sla-accent); }
 @keyframes sla-dot { to { opacity: .2; } }
 .sla-foot { padding: .25rem 1rem max(1rem, env(safe-area-inset-bottom)); }
-/* One line, whatever the width: it scrolls to the edges of the panel. */
-.sla-quick { display: flex; gap: .4rem; min-width: 0; margin: 0 -1rem .5rem; padding: 3px 1rem; border: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.sla-quick::-webkit-scrollbar { display: none; }
-.sla-quick button { display: inline-flex; align-items: center; gap: .35rem; flex: none; padding: .3rem .7rem; border: 1px solid var(--sla-line); border-radius: 1rem; font-size: .75rem; white-space: nowrap; background: var(--sla-bg); }
+/* On a phone two rows at most, and the rest scrolls: the chat needs the room. */
+.sla-quick { display: flex; flex-wrap: wrap; gap: .4rem; min-width: 0; margin: 0 0 .5rem; padding: 0; border: 0; }
+@media (max-width: 639px) { .sla-quick { max-height: 4.1rem; overflow-y: auto; overscroll-behavior: contain; } }
+.sla-quick button { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; padding: .3rem .7rem; border: 1px solid var(--sla-line); border-radius: 1rem; font-size: .75rem; text-align: start; background: var(--sla-bg); }
 .sla-quick button:enabled:hover { border-color: var(--sla-accent); color: var(--sla-accent); }
 .sla-quick button:disabled { opacity: .5; cursor: default; }
 .sla-quick svg { width: .95rem; height: .95rem; color: var(--sla-dim); }

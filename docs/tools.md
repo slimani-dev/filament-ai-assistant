@@ -96,6 +96,8 @@ class MyAgent extends PanelAgent
 |---|---|
 | `read($rows, $skip, $part)` | the page, or a part of it, as it is now |
 | `state($field)` | what a field of the open form holds, not as text: the id behind a select (often as a string), the key of a file. By its exact name; null for a secret |
+| `set($field, $state, $shown)` | puts a value in a field as the form keeps it, for what `fill` cannot do, such as a file. Nothing is checked: never pass on what the model wrote. `$shown` is the value in words, for the chat |
+| `files()` | the files sent with this message: `disk`, `path`, `name`, `mime` |
 | `lookUp($page, $record, $search, $rows)` | another page, without opening it |
 | `open($page, $record, $mode, $values)` | goes there; `$mode` is view, edit or create |
 | `changeView($changes)` | search, filters, order, tabs, periods |

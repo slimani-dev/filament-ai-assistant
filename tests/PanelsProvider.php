@@ -25,7 +25,7 @@ class PanelsProvider extends ServiceProvider
     private function panel(string $id): Panel
     {
         return Panel::make()->id($id)->path($id)->login()->resources([TicketResource::class])->plugin(
-            AssistantPlugin::make()->instructions(fn (): string => 'This is a help desk.')->tools([CountTickets::class])->tools(fn (): array => [new CloseTickets]),
+            AssistantPlugin::make()->instructions(fn (): string => 'This is a help desk.')->skills(__DIR__.'/Fixtures/skills')->tools([CountTickets::class])->tools(fn (): array => [new CloseTickets]),
         );
     }
 }

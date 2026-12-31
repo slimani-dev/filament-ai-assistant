@@ -4,7 +4,8 @@
     <button type="button" class="sla-float" x-show="! open" x-cloak x-on:click="toggle()" title="{{ __('Ask the assistant') }}" aria-label="{{ __('Ask the assistant') }}"><x-filament::icon icon="heroicon-o-sparkles" /></button>
 
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
-        x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')">
+        x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')"
+        x-on:dragover="if (! settings) { $event.preventDefault(); dragging = true; }" x-on:dragleave="if (! $el.contains($event.relatedTarget)) dragging = false" x-on:drop="if (! settings) { $event.preventDefault(); dragging = false; attach($event.dataTransfer.files); }">
         <div class="sla-edge" role="separator" aria-orientation="vertical" tabindex="0" title="{{ __('Drag to resize') }}" aria-label="{{ __('Drag to resize') }}" x-show="! wide" :class="resizing && 'sla-moving'"
             x-on:pointerdown.prevent="resizing = true; $el.setPointerCapture($event.pointerId)" x-on:pointermove="drag($event)" x-on:pointerup="resizing = false" x-on:pointercancel="resizing = false"
             x-on:dblclick="resize(0)" x-on:keydown.left.prevent="nudge(24)" x-on:keydown.right.prevent="nudge(-24)" x-on:resize.window="fit()"></div>
@@ -87,16 +88,14 @@
 
         <footer class="sla-foot" x-show="! settings">
             {{-- The cards leave with the first message; these stay. --}}
-            <fieldset class="sla-quick" x-show="context.suggestions.length" x-cloak aria-label="{{ __('Suggestions') }}" @disabled($waiting)
-                x-on:wheel="if (! $event.deltaX && $el.scrollWidth > $el.clientWidth) { $event.preventDefault(); $el.scrollLeft += $event.deltaY * (getComputedStyle($el).direction === 'rtl' ? -1 : 1); }">
+            <fieldset class="sla-quick" x-show="context.suggestions.length" x-cloak aria-label="{{ __('Suggestions') }}" @disabled($waiting)>
                 <template x-for="item in context.suggestions" :key="item.title">
                     <button type="button" x-on:click="send(item.prompt || item.title, draft)" :disabled="busy" :title="item.hint">
                         <span x-html="item.icon"></span><span dir="auto" x-text="item.title"></span>
                     </button>
                 </template>
             </fieldset>
-            <form class="sla-composer" x-on:submit.prevent="send(draft)" :class="dragging && 'sla-drop'"
-                x-on:dragover.prevent="dragging = true" x-on:dragleave="dragging = false" x-on:drop.prevent="dragging = false; attach($event.dataTransfer.files)">
+            <form class="sla-composer" x-on:submit.prevent="send(draft)" :class="dragging && 'sla-drop'">
                 <div class="sla-files" x-show="files.length" x-cloak>
                     <template x-for="(file, index) in files" :key="file.key">
                         <span class="sla-file" dir="auto">

@@ -10,6 +10,7 @@ use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
 use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Skills\Skill;
 use Livewire\Component;
 use Slimani\AiAssistant\Ai\PanelAgent;
 use Slimani\AiAssistant\Engines\AiEngine;
@@ -37,6 +38,9 @@ class AssistantPlugin implements Plugin
     protected array $tools = [];
 
     protected ?Closure $suggestions = null;
+
+    /** @var list<string|Skill|array<int, string|Skill>|Closure> */
+    protected array $skills = [];
 
     protected int $rateLimit = 20;
 
@@ -165,6 +169,29 @@ class AssistantPlugin implements Plugin
     public function getSuggestions(?OpenPage $page, array $defaults = []): ?array
     {
         return $this->suggestions === null ? null : ($this->suggestions)($page, $defaults);
+    }
+
+    /**
+     * Instructions the model reads only when it needs them: a directory with a SKILL.md in each of its folders, or
+     * Skill objects of laravel/ai. Give a closure to choose for the signed-in user. Can be called several times.
+     *
+     * @param  string|Skill|array<int, string|Skill>|Closure(): array<int, string|Skill>  $skills
+     */
+    public function skills(string|Skill|array|Closure $skills): static
+    {
+        $this->skills[] = $skills;
+
+        return $this;
+    }
+
+    /** @return list<string|Skill> */
+    public function getSkills(): array
+    {
+        return collect($this->skills)->flatMap(fn (string|Skill|array|Closure $skills): array => match (true) {
+            $skills instanceof Closure => [...$this->evaluate($skills)],
+            is_array($skills) => $skills,
+            default => [$skills],
+        })->values()->all();
     }
 
     /** Messages of one user in a minute. */

@@ -9,6 +9,7 @@ use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
+use Laravel\Ai\Contracts\HasSkills;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Messages\AssistantMessage;
@@ -27,7 +28,7 @@ use Slimani\AiAssistant\Support\Attachments;
  * Extend it and give it to AssistantPlugin::agent() to change anything that has no setting.
  */
 #[MaxSteps(12)]
-class PanelAgent implements Agent, Conversational, HasTools
+class PanelAgent implements Agent, Conversational, HasSkills, HasTools
 {
     use Promptable, RemembersConversations {
         RemembersConversations::messages as private rememberedMessages;
@@ -112,6 +113,11 @@ class PanelAgent implements Agent, Conversational, HasTools
             ...(app()->bound(PageTools::class) ? array_map(app(...), static::PAGE_TOOLS) : []),
             ...AssistantPlugin::get()->getTools(),
         ];
+    }
+
+    public function skills(): iterable
+    {
+        return AssistantPlugin::get()->getSkills();
     }
 
     /** Without the files that were cleaned up since, and without what was done on other pages. */

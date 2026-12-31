@@ -31,7 +31,8 @@ it('gives a tool the state of a field, never of a secret', function () {
     $tools = new PageTools(openOn(Livewire::test(EditTicket::class, ['record' => $ticket->id])->set('data.title', 'Typed')));
 
     expect($tools->state('owner_id'))->toEqual($owner->id)->and($tools->state('data.title'))->toBe('Typed')
-        ->and($tools->state('api_token'))->toBeNull()->and($tools->state('titel'))->toBeNull();
+        ->and($tools->state('api_token'))->toBeNull()->and($tools->state('titel'))->toBeNull()
+        ->and($tools->set('api_token', 'x'))->toHaveKey('error')->and($tools->set('titel', 'x'))->toHaveKey('error')->and($tools->set('title', 'New'))->toHaveKey('filled');
 });
 
 it('refuses a page state that was changed in the browser', function () {

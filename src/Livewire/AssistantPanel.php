@@ -17,6 +17,7 @@ use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Reply;
 use Slimani\AiAssistant\Support\OpenPage;
 use Slimani\AiAssistant\Support\PageSession;
+use Slimani\AiAssistant\Support\Suggestions;
 
 class AssistantPanel extends Component
 {
@@ -76,14 +77,21 @@ class AssistantPanel extends Component
 
         $this->current = $this->current ?: (string) Str::ulid();
 
+        // Files without a word: what this page does with such files.
+        $meant = $message === '' ? Suggestions::on($this->page($snapshot, $selected, $url))->forFiles(array_map(fn (UploadedFile $file): string => (string) $file->getMimeType(), $files)) : null;
+
         $reply = AssistantPlugin::get()->getEngine()->reply(
-            $message === '' ? __('Have a look at this.') : $message,
+            match (true) {
+                $meant !== null => Suggestions::sent($meant),
+                $message === '' => __('Have a look at this.'),
+                default => $message,
+            },
             fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around), self::before($before)),
             $files,
             $this->current,
         );
 
-        $this->add($reply, $message, $sent);
+        $this->add($reply, $meant['title'] ?? $message, $sent);
     }
 
     /**
@@ -125,7 +133,7 @@ class AssistantPanel extends Component
 
     /**
      * @param  list<string>  $selected
-     * @return array{title: ?string, detail: ?string, suggestions: list<array<string, string>>}
+     * @return array{title: ?string, detail: ?string, suggestions: list<array<string, mixed>>}
      */
     public function look(?string $snapshot = null, array $selected = []): array
     {
@@ -138,8 +146,7 @@ class AssistantPanel extends Component
                 $page?->hasForm() => __('form'),
                 default => null,
             },
-            'suggestions' => collect([...$page?->suggestions() ?? [], ...AssistantPlugin::get()->getEngine()->suggestions($page)])->unique('title')
-                ->map(fn (array $item): array => [...$item, 'icon' => svg($item['icon'])->toHtml()])->values()->all(),
+            'suggestions' => array_map(fn (array $item): array => [...$item, 'icon' => svg($item['icon'])->toHtml()], Suggestions::on($page)->items),
         ];
     }
 

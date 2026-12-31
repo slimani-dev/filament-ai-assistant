@@ -214,9 +214,16 @@
                 const small = await this.shrink(file, 2000, .9).catch(() => null), preview = await this.shrink(file, 240, .7).catch(() => null);
                 const send = small && (file.size > 700000 || ! /png|jpeg|webp|gif/.test(file.type)) && small.size < file.size + 1 ? new File([small], file.name.replace(/\.\w+$/, '') + '.' + small.type.split('/')[1], { type: small.type }) : file;
                 const url = preview && await new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(preview); });
-                this.files.push({ key: crypto.randomUUID?.() ?? Math.random(), name: send.name, file: send, preview: url && url.length < 60000 ? url : null });
+                this.files.push({ key: crypto.randomUUID?.() ?? Math.random(), name: send.name, type: send.type, file: send, preview: url && url.length < 60000 ? url : null });
             }
             this.$refs.prompt.focus();
+            if (this.known()) await this.send('');
+        },
+        // This page always does the same with such files, and says they can go without a word.
+        known() {
+            const takes = (item, type) => item.files.some((wanted) => wanted === type || (wanted.endsWith('/*') && type.startsWith(wanted.slice(0, -1))));
+            return this.reading && this.files.length && ! this.draft.trim() && ! this.$root.querySelector('.sla-quick')?.disabled
+                && this.context.suggestions.some((item) => item.auto_send && item.files?.length && this.files.every((file) => takes(item, file.type)));
         },
         // Screenshots of big screens are far larger than the assistant needs.
         async shrink(file, side, quality) {
