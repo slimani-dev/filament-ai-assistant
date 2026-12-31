@@ -1,9 +1,10 @@
-<div class="sla" x-data="filamentAiAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)" x-on:sla-act.window="act($event.detail)"
+<div class="sla" x-data="filamentAiAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigating.window="leaving($event)" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)" x-on:sla-act.window="act($event.detail)"
     x-on:keydown.escape.window="if (menu) menu = false; else if (settings) { if (! document.querySelector('.fi-modal.fi-modal-open')) settings = false; } else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
     {{-- An open window covers the button of the top bar. --}}
     <button type="button" class="sla-float" x-show="! open" x-cloak x-on:click="toggle()" title="{{ __('Ask the assistant') }}" aria-label="{{ __('Ask the assistant') }}"><x-filament::icon icon="heroicon-o-sparkles" /></button>
 
-    <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
+    {{-- Not cloaked: on a full load it is there from the first paint, see early.blade.php. --}}
+    <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" aria-label="{{ __('Assistant') }}"
         x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')"
         x-on:dragover="if (! settings) { $event.preventDefault(); dragging = true; }" x-on:dragleave="if (! $el.contains($event.relatedTarget)) dragging = false" x-on:drop="if (! settings) { $event.preventDefault(); dragging = false; attach($event.dataTransfer.files); }">
         <div class="sla-edge" role="separator" aria-orientation="vertical" tabindex="0" title="{{ __('Drag to resize') }}" aria-label="{{ __('Drag to resize') }}" x-show="! wide" :class="resizing && 'sla-moving'"
@@ -85,6 +86,8 @@
             <div class="sla-user" dir="auto" x-show="busy && sent" x-cloak x-text="sent"></div>
             <div class="sla-working" x-show="busy" x-cloak role="status"><i></i> {{ __('Working…') }}</div>
         </div>
+        {{-- As down() does it, before the first paint. --}}
+        <script>(() => { const body = document.currentScript.previousElementSibling, asked = [...body.querySelectorAll('.sla-user')].filter((el) => ! el.hasAttribute('x-cloak')).pop(); if (asked) body.scrollTop = asked.offsetTop - 16; })()</script>
 
         <footer class="sla-foot" x-show="! settings">
             {{-- The cards leave with the first message; these stay. --}}

@@ -53,13 +53,15 @@ $panel->plugin(
 );
 ```
 
-Run a queue worker, and an **Ask** button appears in the top bar.
+Run a queue worker, and an **Assistant** button appears in the top bar.
 
 ```bash
 php artisan queue:work
 ```
 
 > With `QUEUE_CONNECTION=sync` it works too, but the request waits for the answer, and what the assistant does on the page happens together with the answer instead of during it.
+
+> With `->spa()` on the panel the chat stays where it is while pages change beside it. Without it pages load in full, and the chat is drawn again with each of them.
 
 ## Options
 
@@ -69,6 +71,7 @@ AssistantPlugin::make()
     ->provider('gemini', 'the-model-you-want')            // default: config/ai.php
     ->provider(['gemini' => null, 'openai' => null])      // or several, tried in this order
     ->tools([SearchArticles::class, PublishArticle::class])
+    ->label(fn (): string => __('Newsroom assistant'))    // the button in the top bar, “Assistant” by default
     ->visible(fn (): bool => auth()->user()->isEditor())  // who sees the assistant
     ->rateLimit(20)                                       // messages a minute for each user
     ->suggestions(fn (?OpenPage $page): ?array => null)   // see “Suggestions”

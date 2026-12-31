@@ -235,6 +235,21 @@ it('does what the page is for with a file that comes without a word', function (
     'another type' => ['list.csv', "a,b\n1,2", '', false],
 ]);
 
+it('is there from the first paint of a page', function () {
+    $page = $this->get(TicketResource::getUrl())->assertOk()->getContent();
+    [$head, $body] = explode('</head>', $page, 2);
+
+    expect($head)->toContain("localStorage.getItem('sla-open')")->and($body)->toMatch('/<aside class="sla-panel"(?![^>]*x-cloak)/')->toContain('livewire:navigating.window')->toContain('<span>Assistant</span>');
+
+    AssistantPlugin::get()->label(fn (): string => 'Help desk');
+    $this->get(TicketResource::getUrl())->assertSee('<span>Help desk</span>', false);
+
+    // Nobody to ask for on the sign-in page.
+    AssistantPlugin::get()->label(fn (): string => auth()->user()->name);
+    auth()->logout();
+    $this->get(Filament::getCurrentPanel()->getLoginUrl())->assertOk()->assertDontSee('sla-open', false);
+});
+
 it('has every text in French and Arabic', function (string $locale) {
     $files = new RegexIterator(new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__))), '~/(src|resources/views)/.*\.php$~');
     $texts = collect(iterator_to_array($files, false))->reject(fn (SplFileInfo $file): bool => str_contains($file->getPathname(), '/vendor/'))->flatMap(function (SplFileInfo $file): array {

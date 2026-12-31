@@ -14,6 +14,7 @@
 /* The way to the chat while a window covers the top bar. */
 body:has(.fi-modal.fi-modal-open) .sla-float { display: flex; }
 .sla-panel { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; color: var(--sla-text); background: var(--sla-bg); font-size: .875rem; line-height: 1.5; }
+html:not(.sla-docked) .sla-panel { display: none; }
 @media (min-width: 1024px) {
     .sla-panel { inset-inline-start: auto; width: var(--sla-width); border-inline-start: 1px solid var(--sla-line); }
     html.sla-docked body { padding-inline-end: var(--sla-width); }

@@ -39,6 +39,8 @@ class AssistantPlugin implements Plugin
 
     protected ?Closure $suggestions = null;
 
+    protected string|Closure|null $label = null;
+
     /** @var list<string|Skill|array<int, string|Skill>|Closure> */
     protected array $skills = [];
 
@@ -194,6 +196,19 @@ class AssistantPlugin implements Plugin
         })->values()->all();
     }
 
+    /** The words on the button in the top bar. Give a closure to translate them. */
+    public function label(string|Closure|null $label): static
+    {
+        $this->label = $label;
+
+        return $this;
+    }
+
+    public function getLabel(): string
+    {
+        return $this->evaluate($this->label) ?? __('Assistant');
+    }
+
     /** Messages of one user in a minute. */
     public function rateLimit(int $perMinute): static
     {
@@ -236,7 +251,12 @@ class AssistantPlugin implements Plugin
     {
         $panel->renderHook(
             PanelsRenderHook::GLOBAL_SEARCH_AFTER,
-            fn (): string => $this->isVisible() ? view('filament-ai-assistant::button')->render() : '',
+            fn (): string => $this->part('button', fn (): array => ['label' => $this->getLabel()]),
+        );
+
+        $panel->renderHook(
+            PanelsRenderHook::HEAD_END,
+            fn (): string => $this->part('early'),
         );
 
         $panel->renderHook(
@@ -249,4 +269,10 @@ class AssistantPlugin implements Plugin
     }
 
     public function boot(Panel $panel): void {}
+
+    /** @param  ?Closure(): array<string, mixed>  $data  only asked for when there is somebody to show it to */
+    private function part(string $name, ?Closure $data = null): string
+    {
+        return $this->isVisible() ? view("filament-ai-assistant::{$name}", $data === null ? [] : $data())->render() : '';
+    }
 }

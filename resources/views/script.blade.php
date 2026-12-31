@@ -26,6 +26,8 @@
         wide: false,
         sent: '',
         draft: '',
+        // In this tab, for this user: a page that loads in full does not lose what was being typed.
+        kept: @js('sla-draft-'.\Filament\Facades\Filament::auth()->id()),
         then: null,
         here: location.href,
         clean: {},
@@ -33,6 +35,9 @@
         context: { title: null, detail: null, suggestions: [] },
 
         init() {
+            this.draft = sessionStorage.getItem(this.kept) ?? '';
+            this.$watch('draft', (draft) => draft ? sessionStorage.setItem(this.kept, draft) : sessionStorage.removeItem(this.kept));
+            this.$nextTick(() => { if (this.draft) this.$refs.prompt.style.height = Math.min(this.$refs.prompt.scrollHeight, 160) + 'px'; });
             this.show();
             this.arrived();
             new MutationObserver(() => this.down()).observe(this.$refs.body, { childList: true, subtree: true });
@@ -63,9 +68,23 @@
         toggle() { this.open = ! this.open; this.show(); if (this.open) this.look(); },
         show() {
             localStorage.setItem('sla-open', this.open ? '1' : '0');
+            this.dock();
+            this.$nextTick(() => { this.down(); if (this.open && window.innerWidth >= 1024) this.$refs.prompt?.focus(); });
+        },
+        dock() {
             document.documentElement.classList.toggle('sla-docked', this.open);
             this.fit();
-            this.$nextTick(() => { this.down(); if (this.open && window.innerWidth >= 1024) this.$refs.prompt?.focus(); });
+        },
+        // Livewire gives <html> the attributes of the next page, and moving the chat into it loses its scroll and focus.
+        // All of it is put back before anything is painted, so the chat does not seem to move.
+        leaving(event) {
+            const { body, prompt } = this.$refs, top = body.scrollTop, writing = document.activeElement === prompt && [prompt.selectionStart, prompt.selectionEnd];
+            event.detail.onSwap?.(() => {
+                if (! this.$root.isConnected) return;
+                this.dock();
+                body.scrollTop = top;
+                if (writing) { prompt.focus({ preventScroll: true }); prompt.setSelectionRange(...writing); }
+            });
         },
         // Keep the last question in view, so a long answer is read from its start.
         elsewhere(url) { const a = new URL(url, location), b = new URL(this.here); return a.pathname !== b.pathname; },
@@ -153,7 +172,7 @@
         },
         lookSoon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.busy || this.look(), 400); },
         async arrived() {
-            this.show();
+            this.dock();
             this.here = location.href;
             this.clean = {};
             this.watch();

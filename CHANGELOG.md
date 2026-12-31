@@ -2,6 +2,18 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.8.0 - 2026-12-31
+
+### Added
+- `->label()` on the plugin: the words on the button in the top bar.
+
+### Changed
+- The button in the top bar says "Assistant", not "Ask".
+- A message that was being typed is still there after a page that loads in full, in the same tab.
+
+### Fixed
+- The chat no longer flashes or jumps when another page opens: its place, width, scroll and cursor are kept. In a panel without `->spa()` it is there from the first paint.
+
 ## v0.7.0 - 2026-12-31
 
 ### Added
