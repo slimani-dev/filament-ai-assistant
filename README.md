@@ -71,11 +71,24 @@ AssistantPlugin::make()
     ->tools([SearchArticles::class, PublishArticle::class])
     ->visible(fn (): bool => auth()->user()->isEditor())  // who sees the assistant
     ->rateLimit(20)                                       // messages a minute for each user
-    ->suggestions(fn (?OpenPage $page): ?array => null)   // the cards of an empty chat
+    ->suggestions(fn (?OpenPage $page): ?array => null)   // see “Suggestions”
     ->settings(MyAssistantSettings::class)                // a Livewire component behind a gear
     ->agent(MyAgent::class)                               // see "Your own agent"
     ->engine(MyEngine::class);                            // see "Your own engine"
 ```
+
+### Suggestions
+
+Cards on an empty chat, and small buttons above the text box all the time. They follow the open page. Return null to keep those of the plugin, or change them; `prompt` is sent instead of the title:
+
+```php
+->suggestions(fn (?OpenPage $page, array $defaults): ?array => $page?->resource() === InvoiceResource::class ? [
+    ['icon' => 'heroicon-o-document-text', 'title' => 'Read an invoice', 'hint' => 'From a PDF you attach', 'prompt' => 'Fill in this form from the attached PDF. Leave out what is not in it.'],
+    ...$defaults,
+] : null)
+```
+
+For one page only, put them on that page: [`assistantSuggestions()`](docs/pages.md#assistantsuggestions).
 
 Queue, time limit and file disk are in the config:
 

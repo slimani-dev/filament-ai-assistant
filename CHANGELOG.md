@@ -2,6 +2,18 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.6.0 - 2026-12-31
+
+### Added
+- The suggestions of the open page are also small buttons above the text box, so they stay once the chat has messages.
+- Pages can have their own suggestions with `assistantSuggestions()`: they show only while that page is open.
+- `PageTools::state()` gives your own tools what a field of the open form holds, such as the key of a chosen file.
+- A suggestion can have a `prompt`: what is sent instead of its title.
+- The closure of `suggestions()` gets the suggestions of the plugin as its second argument, to add to them.
+
+### Fixed
+- Choosing a suggestion no longer empties the text box.
+
 ## v0.5.2 - 2026-12-31
 
 ### Fixed

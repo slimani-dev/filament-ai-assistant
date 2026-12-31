@@ -105,5 +105,6 @@
     "The AI account has no credit left.": "Le compte de l’IA n’a plus de crédit.",
     "The AI service has no room right now. Wait a minute and ask again.": "Le service d’IA est saturé pour le moment. Attendez une minute et réessayez.",
     "Something went wrong and I could not finish. Check what was saved before asking again.": "Un problème m'a empêché de terminer. Vérifiez ce qui a été enregistré avant de redemander.",
-    "Done.": "C'est fait."
+    "Done.": "C'est fait.",
+    "Suggestions": "Suggestions"
 }

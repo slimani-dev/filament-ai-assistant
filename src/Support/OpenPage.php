@@ -409,6 +409,12 @@ class OpenPage
         return method_exists($this->component, 'assistantContext') ? $this->component->assistantContext() : [];
     }
 
+    /** Of this page only, before those of every page. @return array<int, array{icon: string, title: string, hint?: string, prompt?: string}> */
+    public function suggestions(): array
+    {
+        return method_exists($this->component, 'assistantSuggestions') ? $this->component->assistantSuggestions() : [];
+    }
+
     /** @return array<string, array<string, mixed>> */
     private function filterControls(Schema $form, ?string $call): array
     {

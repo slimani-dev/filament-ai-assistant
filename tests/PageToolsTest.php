@@ -25,6 +25,15 @@ it('reads a table with its search and only the ticked rows', function () {
         ->and((new PageTools(openOn($page->searchTable('Call'))))->read()['rows_total'])->toBe(2);
 });
 
+it('gives a tool the state of a field, never of a secret', function () {
+    $owner = User::query()->create(['name' => 'Ali', 'email' => 'ali@example.com']);
+    $ticket = Ticket::query()->create(['title' => 'Hosting', 'owner_id' => $owner->id, 'api_token' => 'very-hidden']);
+    $tools = new PageTools(openOn(Livewire::test(EditTicket::class, ['record' => $ticket->id])->set('data.title', 'Typed')));
+
+    expect($tools->state('owner_id'))->toEqual($owner->id)->and($tools->state('data.title'))->toBe('Typed')
+        ->and($tools->state('api_token'))->toBeNull()->and($tools->state('titel'))->toBeNull();
+});
+
 it('refuses a page state that was changed in the browser', function () {
     $state = Livewire::test(ListTickets::class)->snapshot;
     $state['data']['tableSearch'] = 'changed';

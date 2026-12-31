@@ -47,7 +47,7 @@
                     <p>{{ __('What are we doing today?') }}</p>
                     <div class="sla-cards">
                         <template x-for="item in context.suggestions" :key="item.title">
-                            <button type="button" x-on:click="send(item.title)">
+                            <button type="button" x-on:click="send(item.prompt || item.title, draft)">
                                 <span x-html="item.icon"></span>
                                 <span><strong x-text="item.title"></strong><small x-text="item.hint"></small></span>
                             </button>
@@ -86,6 +86,15 @@
         </div>
 
         <footer class="sla-foot" x-show="! settings">
+            {{-- The cards leave with the first message; these stay. --}}
+            <fieldset class="sla-quick" x-show="context.suggestions.length" x-cloak aria-label="{{ __('Suggestions') }}" @disabled($waiting)
+                x-on:wheel="if (! $event.deltaX && $el.scrollWidth > $el.clientWidth) { $event.preventDefault(); $el.scrollLeft += $event.deltaY * (getComputedStyle($el).direction === 'rtl' ? -1 : 1); }">
+                <template x-for="item in context.suggestions" :key="item.title">
+                    <button type="button" x-on:click="send(item.prompt || item.title, draft)" :disabled="busy" :title="item.hint">
+                        <span x-html="item.icon"></span><span dir="auto" x-text="item.title"></span>
+                    </button>
+                </template>
+            </fieldset>
             <form class="sla-composer" x-on:submit.prevent="send(draft)" :class="dragging && 'sla-drop'"
                 x-on:dragover.prevent="dragging = true" x-on:dragleave="dragging = false" x-on:drop.prevent="dragging = false; attach($event.dataTransfer.files)">
                 <div class="sla-files" x-show="files.length" x-cloak>

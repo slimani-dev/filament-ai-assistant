@@ -12,7 +12,7 @@ Nothing to set up for resources, relation managers, widgets and pages with a for
 
 ## Custom pages
 
-Two methods, both optional, on any Livewire page of the panel.
+Three methods, all optional, on any Livewire page of the panel.
 
 ### `assistantContext()`
 
@@ -25,6 +25,25 @@ public function assistantContext(): array
     return ['week' => $this->week, 'meetings' => $this->meetings()->map->only(['id', 'title', 'time'])->all()];
 }
 ```
+
+### `assistantSuggestions()`
+
+Suggestions that belong to this page: cards on an empty chat, and buttons above the text box. They come before the usual ones, and leave when the user opens another page.
+
+```php
+/** @return list<array{icon: string, title: string, hint?: string, prompt?: string}> */
+public function assistantSuggestions(): array
+{
+    return [[
+        'icon' => 'heroicon-o-document-magnifying-glass',
+        'title' => __('Read an invoice'),
+        'hint' => __('Fills in this form from a PDF you attach'),
+        'prompt' => __('Fill in this form from the attached PDF. Leave out what is not in it.'),
+    ]];
+}
+```
+
+`prompt` is what is sent; without it, the title. For suggestions on every page, use `->suggestions()` on the plugin.
 
 ### `assistantControls()`
 

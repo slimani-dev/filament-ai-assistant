@@ -197,6 +197,23 @@ it('suggests what fits the page, or what the app says', function () {
 
     AssistantPlugin::get()->suggestions(fn ($page): ?array => $page?->hasTable() ? [['icon' => 'heroicon-o-star', 'title' => 'Mine', 'hint' => 'Own']] : null);
     expect($titles())->toBe(['Mine'])->and((new AiEngine)->suggestions(null)[0]['title'])->toBe('What can you do here?');
+
+    AssistantPlugin::get()->suggestions(fn ($page, array $defaults): array => [['icon' => 'heroicon-o-star', 'title' => 'Mine', 'hint' => 'Own', 'prompt' => 'A longer question'], ...$defaults]);
+    expect($titles())->toContain('Mine', 'Sum up this table')
+        ->and(Livewire::test(AssistantPanel::class)->instance()->look()['suggestions'][0])->toMatchArray(['title' => 'Mine', 'prompt' => 'A longer question']);
+});
+
+it('shows the suggestions of a page only while it is open', function () {
+    $ticket = Ticket::query()->create(['title' => 'A']);
+    $titles = fn ($page): array => array_column(Livewire::test(AssistantPanel::class)->instance()->look(json_encode($page->snapshot))['suggestions'], 'title');
+
+    expect($titles(Livewire::test(EditTicket::class, ['record' => $ticket->id])))->toContain('Split this ticket', 'Proofread this form')
+        ->and($titles(Livewire::test(ListTickets::class)))->toContain('Sum up this table')->not->toContain('Split this ticket');
+
+    // Both on an empty chat; the buttons stay once it has messages.
+    PanelAgent::fake(['Hello.']);
+    Livewire::test(AssistantPanel::class)->assertSee('sla-cards', false)->assertSee('sla-quick', false)
+        ->call('ask', 'hi')->call('poll')->assertSee('Hello.')->assertDontSee('sla-cards', false)->assertSee('sla-quick', false);
 });
 
 it('has every text in French and Arabic', function (string $locale) {

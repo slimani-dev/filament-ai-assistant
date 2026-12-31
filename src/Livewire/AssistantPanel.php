@@ -138,9 +138,8 @@ class AssistantPanel extends Component
                 $page?->hasForm() => __('form'),
                 default => null,
             },
-            'suggestions' => array_map(fn (array $item): array => [
-                ...$item, 'icon' => svg($item['icon'])->toHtml(),
-            ], AssistantPlugin::get()->getEngine()->suggestions($page)),
+            'suggestions' => collect([...$page?->suggestions() ?? [], ...AssistantPlugin::get()->getEngine()->suggestions($page)])->unique('title')
+                ->map(fn (array $item): array => [...$item, 'icon' => svg($item['icon'])->toHtml()])->values()->all(),
         ];
     }
 

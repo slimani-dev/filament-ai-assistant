@@ -146,7 +146,11 @@ class AssistantPlugin implements Plugin
             ->map(fn (object|string $tool): object => is_string($tool) ? app($tool) : $tool)->values()->all();
     }
 
-    /** @param  Closure(?OpenPage $page): ?array<int, array{icon: string, title: string, hint: string}>  $suggestions  null for the ones that come with the plugin */
+    /**
+     * The cards of an empty chat and the buttons above the text box. A prompt is what is sent instead of the title.
+     *
+     * @param  Closure(?OpenPage $page, list<array{icon: string, title: string, hint: string}> $defaults): ?array<int, array{icon: string, title: string, hint: string, prompt?: string}>  $suggestions  null for the ones that come with the plugin
+     */
     public function suggestions(Closure $suggestions): static
     {
         $this->suggestions = $suggestions;
@@ -154,10 +158,13 @@ class AssistantPlugin implements Plugin
         return $this;
     }
 
-    /** @return list<array{icon: string, title: string, hint: string}>|null */
-    public function getSuggestions(?OpenPage $page): ?array
+    /**
+     * @param  list<array{icon: string, title: string, hint: string}>  $defaults
+     * @return array<int, array{icon: string, title: string, hint: string, prompt?: string}>|null
+     */
+    public function getSuggestions(?OpenPage $page, array $defaults = []): ?array
     {
-        return $this->suggestions === null ? null : ($this->suggestions)($page);
+        return $this->suggestions === null ? null : ($this->suggestions)($page, $defaults);
     }
 
     /** Messages of one user in a minute. */

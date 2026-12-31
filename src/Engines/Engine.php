@@ -18,6 +18,6 @@ interface Engine
      */
     public function reply(string $message, Closure $keepPage, array $files = [], string $conversation = ''): Reply;
 
-    /** @return list<array{icon: string, title: string, hint: string}> the title is sent as the message */
+    /** @return list<array{icon: string, title: string, hint: string, prompt?: string}> the prompt is sent, or the title */
     public function suggestions(?OpenPage $page): array;
 }

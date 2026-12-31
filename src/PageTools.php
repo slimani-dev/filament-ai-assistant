@@ -67,6 +67,17 @@ class PageTools
         return $this->page === null ? null : implode('#', array_filter([$this->page->path(), $window?->getName(), $window?->getRecord()?->getKey()], filled(...)));
     }
 
+    /**
+     * For your own tools: what a field of the open form holds, as the form keeps it (the id behind a select, the key
+     * of a file). By its exact name or state path. Null for a field that is not there, not visible, or a secret.
+     */
+    public function state(string $field): mixed
+    {
+        $fields = $this->page?->fields();
+
+        return ($fields?->get($field) ?? $fields?->first(fn (Field $item): bool => $item->getName() === $field))?->getRawState();
+    }
+
     /** The open page in short, for the assistant to know from the start. @return array<string, mixed>|null */
     public function overview(): ?array
     {

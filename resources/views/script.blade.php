@@ -174,15 +174,16 @@
         },
 
         // --- Messages ----------------------------------------------------------------------
-        async send(text) {
+        // A suggestion is sent beside the draft: what was being typed stays.
+        async send(text, draft = '') {
             text = (text ?? '').trim();
             if (! (text || this.files.length) || this.busy) return;
             const files = [...this.files];
             this.busy = true;
             this.sent = text || files.map((file) => file.name).join(', ');
-            this.draft = '';
+            this.draft = draft;
             this.files = [];
-            this.$nextTick(() => { this.$refs.prompt.style.height = 'auto'; this.down(); });
+            this.$nextTick(() => { if (! draft) this.$refs.prompt.style.height = 'auto'; this.down(); });
             try {
                 if (files.length) await new Promise((done, failed) => $wire.uploadMultiple('files', files.map((file) => Alpine.raw(file.file)), done, failed));
                 const [snapshot, selected, around] = await this.state();
@@ -190,7 +191,7 @@
                 await $wire.ask(text, snapshot, selected, location.href, around, files.map((file) => file.preview), this.unsaved());
             } catch (error) {
                 // Nothing typed or attached is lost.
-                [this.draft, this.files] = [text, files];
+                [this.draft, this.files] = [draft || text, files];
                 new FilamentNotification().title(@js(__('The message was not sent'))).body(@js(__('Check your connection or the size of the files, then send it again.'))).danger().send();
             } finally {
                 this.busy = false;

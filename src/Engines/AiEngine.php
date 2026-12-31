@@ -88,12 +88,14 @@ class AiEngine implements Deferred, Engine
 
     public function suggestions(?OpenPage $page): array
     {
-        $own = AssistantPlugin::get()->getSuggestions($page);
+        $defaults = $this->defaultSuggestions($page);
 
-        if ($own !== null) {
-            return $own;
-        }
+        return array_values(AssistantPlugin::get()->getSuggestions($page, $defaults) ?? $defaults);
+    }
 
+    /** @return list<array{icon: string, title: string, hint: string}> */
+    private function defaultSuggestions(?OpenPage $page): array
+    {
         $suggest = fn (string $icon, string $title, string $hint): array => ['icon' => "heroicon-o-{$icon}", 'title' => $title, 'hint' => $hint];
         $resource = $page?->resource();
 
