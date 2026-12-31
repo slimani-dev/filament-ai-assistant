@@ -7,6 +7,8 @@
 
 An AI assistant that sits beside your Filament pages. It sees what is on the screen, also what was typed and not saved yet, and works the page with you: it fills forms, corrects texts, filters tables, opens pages, and uses the tools you write.
 
+![The assistant filled a form that is not saved yet](https://raw.githubusercontent.com/slimani-dev/filament-ai-assistant/main/art/fill-form.png)
+
 ## What it does
 
 - **Reads the open page**: tables with their search, filters and ticked rows, forms with unsaved changes, records, charts, figures, slide-overs.
