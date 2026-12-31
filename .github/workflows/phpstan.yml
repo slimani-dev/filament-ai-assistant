@@ -5,6 +5,7 @@ on:
     paths:
       - '**.php'
       - 'phpstan*'
+  workflow_dispatch:
 
 jobs:
   phpstan:
