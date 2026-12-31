@@ -1,6 +1,6 @@
 <?php
 
-namespace Slimani\Assistant\Livewire;
+namespace Slimani\AiAssistant\Livewire;
 
 use Filament\Facades\Filament;
 use Illuminate\Contracts\View\View;
@@ -11,12 +11,12 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
-use Slimani\Assistant\AssistantPlugin;
-use Slimani\Assistant\Engines\Deferred;
-use Slimani\Assistant\PageTools;
-use Slimani\Assistant\Reply;
-use Slimani\Assistant\Support\OpenPage;
-use Slimani\Assistant\Support\PageSession;
+use Slimani\AiAssistant\AssistantPlugin;
+use Slimani\AiAssistant\Engines\Deferred;
+use Slimani\AiAssistant\PageTools;
+use Slimani\AiAssistant\Reply;
+use Slimani\AiAssistant\Support\OpenPage;
+use Slimani\AiAssistant\Support\PageSession;
 
 class AssistantPanel extends Component
 {
@@ -49,8 +49,9 @@ class AssistantPanel extends Component
      * @param  list<string>  $selected  keys of the ticked table rows
      * @param  list<string>  $around  the state of the widgets and tables inside the page
      * @param  list<?string>  $previews  a small picture of each file, made by the browser
+     * @param  ?string  $before  JSON: what was changed in the form and not saved, with its old values
      */
-    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = [], array $previews = []): void
+    public function ask(string $message, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = [], array $previews = [], ?string $before = null): void
     {
         $files = array_values(array_filter($this->files, fn (mixed $file): bool => $file instanceof UploadedFile));
         $this->files = [];
@@ -73,10 +74,13 @@ class AssistantPanel extends Component
             return;
         }
 
+        $this->current = $this->current ?: (string) Str::ulid();
+
         $reply = AssistantPlugin::get()->getEngine()->reply(
             $message === '' ? __('Have a look at this.') : $message,
-            fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around)),
+            fn (string $id): PageSession => PageSession::start($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around), self::before($before)),
             $files,
+            $this->current,
         );
 
         $this->add($reply, $message, $sent);
@@ -100,6 +104,18 @@ class AssistantPanel extends Component
         $this->add($reply);
 
         return $reply->actions;
+    }
+
+    /**
+     * Fields changed by the user while the answer was written: their text stays, the assistant's is proposed.
+     *
+     * @param  list<array{path: string, value: mixed}>  $fields
+     */
+    public function kept(array $fields, ?string $snapshot = null, ?string $url = null): void
+    {
+        $page = $this->page($snapshot, [], $url);
+        $reply = $page?->hasForm() ? PageTools::keptReply($page, $fields) : null;
+        $reply === null || $this->add($reply);
     }
 
     public function saved(?string $snapshot = null): void
@@ -163,13 +179,13 @@ class AssistantPanel extends Component
      * @param  list<string>  $selected
      * @param  list<string>  $around
      */
-    public function acted(string $token, string $id, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = []): void
+    public function acted(string $token, string $id, ?string $snapshot = null, array $selected = [], ?string $url = null, array $around = [], ?string $before = null): void
     {
         $waiting = collect($this->conversations())->flatMap(fn (array $conversation): array => array_column($conversation['messages'], 'pending'));
 
         // Only for an answer of this user.
         if ($waiting->contains($token)) {
-            PageSession::find($token)?->done($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around));
+            PageSession::find($token)?->done($id, $snapshot, array_map(strval(...), $selected), $url, array_map(strval(...), $around), self::before($before));
         }
 
         $this->skipRender();
@@ -213,7 +229,15 @@ class AssistantPanel extends Component
 
     public function forget(string $id): void
     {
-        $this->store(array_diff_key($this->conversations(), [$id => true]));
+        $conversations = $this->conversations();
+
+        if (! isset($conversations[$id])) {
+            return;
+        }
+
+        $this->store(array_diff_key($conversations, [$id => true]));
+        $engine = AssistantPlugin::get()->getEngine();
+        $engine instanceof Deferred && $engine->delete($id);
 
         if ($this->current === $id) {
             $this->current = '';
@@ -225,9 +249,7 @@ class AssistantPanel extends Component
     {
         $conversations = $this->conversations();
 
-        if (! isset($conversations[$this->current])) {
-            $this->current = (string) Str::ulid();
-        }
+        $this->current = $this->current ?: (string) Str::ulid();
 
         $messages = $conversations[$this->current]['messages'] ?? [];
 
@@ -261,7 +283,17 @@ class AssistantPanel extends Component
 
     private function key(): string
     {
-        return 'filament-assistant.'.Filament::getCurrentOrDefaultPanel()->getId().'.'.Filament::auth()->id();
+        $tenant = Filament::getTenant();
+
+        return 'filament-assistant.'.Filament::getCurrentOrDefaultPanel()->getId().'.'.Filament::auth()->id().($tenant === null ? '' : '.'.$tenant->getKey());
+    }
+
+    /** @return array<string, mixed> */
+    private static function before(?string $json): array
+    {
+        $before = json_decode((string) $json, true);
+
+        return is_array($before) ? $before : [];
     }
 
     /** @param  list<string>  $selected */
@@ -274,7 +306,7 @@ class AssistantPanel extends Component
     {
         $conversations = $this->conversations();
 
-        return view('filament-assistant::panel', [
+        return view('filament-ai-assistant::panel', [
             'settings' => AssistantPlugin::get()->getSettings(),
             'conversations' => array_map(fn (array $conversation): string => $conversation['title'], $conversations),
             'waiting' => collect($conversations[$this->current]['messages'] ?? [])->contains(fn (array $message): bool => ($message['pending'] ?? null) !== null),

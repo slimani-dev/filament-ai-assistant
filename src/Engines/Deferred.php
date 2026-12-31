@@ -1,8 +1,8 @@
 <?php
 
-namespace Slimani\Assistant\Engines;
+namespace Slimani\AiAssistant\Engines;
 
-use Slimani\Assistant\Reply;
+use Slimani\AiAssistant\Reply;
 
 /** An engine that answers later, from a queue: it returns Reply::pending() and the chat asks until it is ready. */
 interface Deferred
@@ -15,4 +15,7 @@ interface Deferred
 
     /** A new conversation begins: forget what was said. */
     public function forget(): void;
+
+    /** A conversation was deleted from the chat. */
+    public function delete(string $conversation): void;
 }

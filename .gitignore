@@ -1,3 +1,11 @@
-/vendor
-/node_modules
+/vendor/
+/node_modules/
+/build/
+composer.lock
+composer.local.json
+composer.local.lock
+.env
+.idea/
+.vscode/
+.phpunit.cache/
 .phpunit.result.cache

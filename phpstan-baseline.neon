@@ -1,0 +1,163 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Parameter \#1 \$view of function view expects view\-string\|null, string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/AssistantPlugin.php
+
+		-
+			message: '#^Parameter \#1 \$view of function view expects view\-string\|null, string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Livewire/AssistantPanel.php
+
+		-
+			message: '#^Access to an undefined property Livewire\\Component\:\:\$tableSearch\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/PageTools.php
+
+		-
+			message: '#^Offset ''field'' on array\{field\: string, text\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: src/PageTools.php
+
+		-
+			message: '#^Offset ''field'' on array\{field\: string, value\: mixed\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: src/PageTools.php
+
+		-
+			message: '#^Offset ''path'' on array\{path\: string, value\: mixed\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/PageTools.php
+
+		-
+			message: '#^Offset ''text'' on array\{field\: string, text\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/PageTools.php
+
+		-
+			message: '#^Access to an undefined property Filament\\Tables\\Contracts\\HasTable&Livewire\\Component\:\:\$tableGrouping\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Access to an undefined property Filament\\Tables\\Contracts\\HasTable&Livewire\\Component\:\:\$tableSearch\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Access to an undefined property Filament\\Tables\\Contracts\\HasTable&Livewire\\Component\:\:\$tableSort\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Access to an undefined property Livewire\\Component\:\:\$activeRelationManager\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Access to an undefined property Livewire\\Component\:\:\$activeTab\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Access to an undefined property Livewire\\Component\:\:\$mountedActions\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to an undefined method Livewire\\Component\:\:getFilteredSortedTableQuery\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to an undefined method Livewire\\Component\:\:getRecord\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to an undefined method Livewire\\Component\:\:getSchema\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to an undefined method Livewire\\Component\:\:getTabComponents\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to an undefined method Livewire\\Component\:\:getTable\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to an undefined method Livewire\\Component\:\:hasCombinedRelationManagerTabsWithContent\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Call to function method_exists\(\) with Filament\\Widgets\\Widget and ''getViewData'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Method Slimani\\AiAssistant\\Support\\OpenPage\:\:amounts\(\) should return Illuminate\\Support\\Collection\<int, Filament\\Tables\\Columns\\Column\> but returns Illuminate\\Support\\Collection\<int, Filament\\Tables\\Columns\\TextColumn\>\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Method Slimani\\AiAssistant\\Support\\OpenPage\:\:columns\(\) should return Illuminate\\Support\\Collection\<string, Filament\\Tables\\Columns\\Column\> but returns Illuminate\\Support\\Collection\<\(int\|string\), Filament\\Tables\\Columns\\Column\>\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Method Slimani\\AiAssistant\\Support\\OpenPage\:\:sections\(\) should return Illuminate\\Support\\Collection\<int, array\{tab\: string, title\: string, class\: class\-string\}\> but returns Illuminate\\Support\\Collection\<int, array\{tab\: string, title\: string, class\: mixed\}\>\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<\(int\|string\),mixed\>\:\:flatMap\(\) contains unresolvable type\.$#'
+			identifier: argument.unresolvableType
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Static call to instance method stdClass\:\:canAccess\(\)\.$#'
+			identifier: method.staticCall
+			count: 1
+			path: src/Support/OpenPage.php
+
+		-
+			message: '#^Parameter \#1 \$array of function array_values contains unresolvable type\.$#'
+			identifier: argument.unresolvableType
+			count: 1
+			path: src/Support/Resources.php
+
+		-
+			message: '#^Result of closure \(void\) is used\.$#'
+			identifier: callable.void
+			count: 3
+			path: src/Support/TextDiff.php

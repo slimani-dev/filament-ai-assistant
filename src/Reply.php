@@ -1,6 +1,6 @@
 <?php
 
-namespace Slimani\Assistant;
+namespace Slimani\AiAssistant;
 
 /** An answer: blocks drawn in the chat, and actions the browser carries out on the open page. */
 class Reply
@@ -136,6 +136,20 @@ class Reply
     public function submit(string $method, ?string $path = null): self
     {
         $this->actions[] = ['type' => 'submit', 'method' => $method, 'path' => $path];
+
+        return $this;
+    }
+
+    /** Takes the fields that were not filled in after all out of what is shown. @param  list<string>  $labels */
+    public function withoutFields(array $labels): self
+    {
+        foreach ($this->blocks as $index => $block) {
+            if ($block['type'] === 'fields') {
+                $this->blocks[$index]['fields'] = array_values(array_filter($block['fields'], fn (array $field): bool => ! in_array($field['label'], $labels, true)));
+            }
+        }
+
+        $this->blocks = array_values(array_filter($this->blocks, fn (array $block): bool => $block['type'] !== 'fields' || $block['fields'] !== []));
 
         return $this;
     }

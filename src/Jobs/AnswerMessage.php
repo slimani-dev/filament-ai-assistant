@@ -1,0 +1,181 @@
+<?php
+
+namespace Slimani\AiAssistant\Jobs;
+
+use Filament\Facades\Filament;
+use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasTenants;
+use Filament\Panel;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Laravel\Ai\Approvals\Decision;
+use Laravel\Ai\Exceptions\InsufficientCreditsException;
+use Laravel\Ai\Exceptions\InvalidApiKeyException;
+use Laravel\Ai\Exceptions\ProviderOverloadedException;
+use Laravel\Ai\Exceptions\RateLimitedException;
+use RuntimeException;
+use Slimani\AiAssistant\AssistantPlugin;
+use Slimani\AiAssistant\Engines\AiEngine;
+use Slimani\AiAssistant\PageTools;
+use Slimani\AiAssistant\Support\Answer;
+use Slimani\AiAssistant\Support\Attachments;
+use Slimani\AiAssistant\Support\PageSession;
+use Throwable;
+
+/** Asks the model, as the user who wrote the message: same panel, same tenant, same permissions. */
+class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
+{
+    use Queueable;
+
+    /** Waiting for the previous message counts as a try; a real error is never repeated, it could act twice. */
+    public int $tries = 60;
+
+    public int $maxExceptions = 1;
+
+    public bool $failOnTimeout = true;
+
+    public int $timeout;
+
+    /** @param  list<array{path: string, name: string, mime: string}>  $files */
+    public function __construct(
+        public string $token,
+        public string $owner,
+        public string $panel,
+        public Model&Authenticatable $user,
+        public ?Model $tenant,
+        public string $locale,
+        public string $message = '',
+        public array $files = [],
+        public ?bool $approved = null,
+    ) {
+        $this->timeout = config('filament-ai-assistant.timeout');
+        $this->onConnection(config('filament-ai-assistant.queue.connection') ?: null);
+        $this->onQueue(config('filament-ai-assistant.queue.queue') ?: null);
+    }
+
+    /** @param  list<array{path: string, name: string, mime: string}>  $files */
+    public static function start(Answer $answer, string $owner, string $message = '', array $files = [], ?bool $approved = null): void
+    {
+        $user = Filament::auth()->user();
+
+        if (! $user instanceof Model) {
+            throw new RuntimeException('The assistant needs a user that is an Eloquent model.');
+        }
+
+        dispatch(new self($answer->token, $owner, Filament::getCurrentOrDefaultPanel()->getId(), $user, Filament::getTenant(), app()->getLocale(), $message, $files, $approved));
+    }
+
+    /** @return list<WithoutOverlapping> one message at a time, so answers follow the conversation */
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping("filament-ai-assistant.{$this->owner}"))->releaseAfter(3)->expireAfter($this->timeout + 10)];
+    }
+
+    public function handle(): void
+    {
+        $answer = Answer::find($this->token, $this->owner);
+
+        // Already answered, or started by a worker that died: never twice.
+        if (! $answer?->claim(Answer::PENDING, Answer::WORKING)) {
+            return;
+        }
+
+        $this->asUser(function () use ($answer): void {
+            $session = PageSession::find($this->token);
+            $session === null || app()->instance(PageTools::class, new PageTools($session));
+
+            try {
+                $this->ask($answer);
+            } finally {
+                app()->forgetInstance(PageTools::class);
+            }
+        });
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        $locale = app()->getLocale();
+        app()->setLocale($this->locale);
+        Answer::find($this->token, $this->owner)?->update(['status' => Answer::DONE, 'text' => match (true) {
+            $exception instanceof InvalidApiKeyException => __('The AI is not connected: its key is missing or was refused.'),
+            $exception instanceof InsufficientCreditsException => __('The AI account has no credit left.'),
+            // After a yes the action may already have run.
+            $this->approved !== true && ($exception instanceof RateLimitedException || $exception instanceof ProviderOverloadedException) => __('The AI service has no room right now. Wait a minute and ask again.'),
+            default => __('Something went wrong and I could not finish. Check what was saved before asking again.'),
+        }]);
+        app()->setLocale($locale);
+    }
+
+    private function ask(Answer $answer): void
+    {
+        $memory = AiEngine::memory($this->owner, (string) $answer->get('conversation'));
+        $agent = app(AssistantPlugin::get()->getAgent())->continueOrStart(Cache::get($memory), as: $this->user);
+
+        $response = $agent->prompt(
+            match ($this->approved) {
+                null => Attachments::prompt($this->message, $this->files),
+                true => Decision::approveAll(),
+                false => Decision::rejectAll('The user said no. Do not try again unless asked.'),
+            },
+            $this->approved === null ? Attachments::visible($this->files) : [],
+            // A yes goes to the provider that asked: another one cannot go on from there.
+            $this->approved === null ? null : $answer->get('provider'),
+        );
+
+        $response->conversationId === null || Cache::put($memory, $response->conversationId, now()->addDays(30));
+        $approvals = $response->pendingApprovals->map->toArray()->values()->all();
+
+        $answer->update([
+            'status' => $approvals === [] ? Answer::DONE : Answer::ASKING,
+            'text' => trim($response->text) ?: ($approvals === [] ? __('Done.') : null),
+            'approvals' => $approvals,
+            'provider' => $response->meta->provider === null ? null : [$response->meta->provider => $response->meta->model],
+        ]);
+    }
+
+    /** A queue worker knows nobody: sign the user in for this answer only, and check again that they may be here. */
+    private function asUser(callable $work): void
+    {
+        $panel = Filament::getPanel($this->panel);
+        $guard = $panel->auth();
+        $before = [
+            'panel' => Filament::getCurrentPanel(), 'tenant' => Filament::getTenant(), 'locale' => app()->getLocale(),
+            'guard' => Auth::getDefaultDriver(), 'user' => $guard->hasUser() ? $guard->user() : null,
+        ];
+
+        try {
+            Filament::setCurrentPanel($panel);
+            Auth::shouldUse($panel->getAuthGuard());
+            $guard->setUser($this->user);
+            app()->setLocale($this->locale);
+            $this->enter($panel);
+            $work();
+        } finally {
+            $before['user'] === null ? $guard->forgetUser() : $guard->setUser($before['user']);
+            Auth::shouldUse($before['guard']);
+            Filament::setTenant($before['tenant'], isQuiet: true);
+            Filament::setCurrentPanel($before['panel']);
+            app()->setLocale($before['locale']);
+        }
+    }
+
+    private function enter(Panel $panel): void
+    {
+        abort_if($this->user instanceof FilamentUser && ! $this->user->canAccessPanel($panel), 403);
+
+        if (! $panel->hasTenancy()) {
+            return;
+        }
+
+        abort_unless($this->tenant !== null && $this->user instanceof HasTenants && $this->user->canAccessTenant($this->tenant), 403);
+        Filament::setTenant($this->tenant);
+        // Filament limits the queries to the tenant when a panel boots, which only a web request does.
+        $panel->bootTenancy();
+    }
+}

@@ -1,6 +1,6 @@
 <?php
 
-namespace Slimani\Assistant\Support;
+namespace Slimani\AiAssistant\Support;
 
 class TextDiff
 {

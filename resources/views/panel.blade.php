@@ -1,5 +1,8 @@
-<div class="sla" x-data="slimaniAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)" x-on:sla-act.window="act($event.detail)"
+<div class="sla" x-data="filamentAiAssistant($wire)" x-on:sla-toggle.window="toggle()" x-on:livewire:navigated.window="arrived()" x-on:sla-answered.window="answered($event.detail.actions)" x-on:sla-act.window="act($event.detail)"
     x-on:keydown.escape.window="if (menu) menu = false; else if (settings) { if (! document.querySelector('.fi-modal.fi-modal-open')) settings = false; } else if (wide) wide = false; else if (open && window.innerWidth < 1024) toggle()">
+    {{-- An open window covers the button of the top bar. --}}
+    <button type="button" class="sla-float" x-show="! open" x-cloak x-on:click="toggle()" title="{{ __('Ask the assistant') }}" aria-label="{{ __('Ask the assistant') }}"><x-filament::icon icon="heroicon-o-sparkles" /></button>
+
     <aside class="sla-panel" :class="wide && 'sla-wide'" x-show="open" x-cloak aria-label="{{ __('Assistant') }}"
         x-on:pointermove.passive="light($event)" x-on:pointerleave="$el.classList.remove('sla-lit')">
         <div class="sla-edge" role="separator" aria-orientation="vertical" tabindex="0" title="{{ __('Drag to resize') }}" aria-label="{{ __('Drag to resize') }}" x-show="! wide" :class="resizing && 'sla-moving'"
@@ -55,7 +58,7 @@
 
             @foreach ($messages as $message)
                 @if ($message['from'] === 'user')
-                    <div class="sla-user" dir="auto" wire:key="m-{{ $message['id'] }}">@includeWhen($message['files'] ?? [], 'filament-assistant::files', ['files' => $message['files'] ?? []]){{ $message['text'] }}</div>
+                    <div class="sla-user" dir="auto" wire:key="m-{{ $message['id'] }}">@includeWhen($message['files'] ?? [], 'filament-ai-assistant::files', ['files' => $message['files'] ?? []]){{ $message['text'] }}</div>
                 @else
                     <div class="sla-answer" wire:key="m-{{ $message['id'] }}">
                         @if ($message['pending'] ?? null)
@@ -68,7 +71,7 @@
                             </details>
                         @endif
                         @foreach ($message['blocks'] as $block)
-                            @includeIf('filament-assistant::blocks.'.$block['type'], $block)
+                            @includeIf('filament-ai-assistant::blocks.'.$block['type'], $block)
                         @endforeach
                     </div>
                 @endif
@@ -113,5 +116,5 @@
         </footer>
     </aside>
 
-    @include('filament-assistant::script')
+    @include('filament-ai-assistant::script')
 </div>

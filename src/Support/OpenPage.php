@@ -1,7 +1,10 @@
 <?php
 
-namespace Slimani\Assistant\Support;
+namespace Slimani\AiAssistant\Support;
 
+use Filament\Actions\Action;
+use Filament\Actions\CreateAction;
+use Filament\Actions\EditAction;
 use Filament\Forms\Components\Builder as BuilderField;
 use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Checkbox;
@@ -10,6 +13,7 @@ use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
@@ -109,6 +113,10 @@ class OpenPage
     {
         $component = $this->component;
 
+        if (($window = $this->window()) !== null) {
+            return self::plain($window->getModalHeading()) ?: Str::headline((string) $window->getName());
+        }
+
         return self::plain(match (true) {
             $component instanceof RelationManager => $component::getTitle($component->getOwnerRecord(), $component->getPageClass()),
             $component instanceof HasTable && $component instanceof Widget => $component->getTable()->getHeading(),
@@ -143,18 +151,39 @@ class OpenPage
 
     public function hasTable(): bool
     {
-        return $this->component instanceof HasTable;
+        return $this->component instanceof HasTable && $this->window() === null;
     }
 
     public function hasForm(): bool
     {
-        return ! $this->component instanceof ViewRecord && $this->fields()->isNotEmpty();
+        return $this->window() !== null || (! $this->component instanceof ViewRecord && $this->fields()->isNotEmpty());
     }
 
-    /** The method that saves the open form. */
+    /** The window or slide-over that is open over the page, when it has a form. */
+    public function window(): ?Action
+    {
+        $component = $this->component;
+
+        if (! method_exists($component, 'getMountedAction') || blank($component->mountedActions ?? [])) {
+            return null;
+        }
+
+        return rescue(fn (): ?Action => collect($this->windowForm()?->getFlatFields())->isEmpty() ? null : $component->getMountedAction(), report: false);
+    }
+
+    private function windowForm(): ?Schema
+    {
+        return $this->component->getSchema('mountedActionSchema'.array_key_last($this->component->mountedActions));
+    }
+
+    /** The method that saves the open form. Any other window can send, pay or delete: its button is the user's. */
     public function submitMethod(): ?string
     {
+        $window = $this->window();
+
         return match (true) {
+            $window instanceof CreateAction, $window instanceof EditAction => 'callMountedAction',
+            $window !== null => null,
             $this->component instanceof CreateRecord => 'create',
             $this->component instanceof EditRecord => 'save',
             default => null,
@@ -328,7 +357,7 @@ class OpenPage
                 ? $manager->getLabel()
                 : self::ask($component, 'normalizeRelationManagerClass', $manager)::getTitle($component->getRecord(), $component::class)), $managers);
 
-            // The page can have tabs of its own beside these: keep them all, in the order he sees.
+            // The page can have tabs of its own beside these: keep them all, in the order shown.
             if ($component->hasCombinedRelationManagerTabsWithContent()) {
                 $tabs = array_filter($component->getTabComponents());
                 $names = array_replace($tabs, array_map(fn ($tab): string => self::plain($tab->getLabel()), $tabs), $names);
@@ -554,7 +583,11 @@ class OpenPage
     /** @return Collection<string, Field>  visible fields by state path; passwords are never read */
     public function fields(): Collection
     {
-        $schema = method_exists($this->component, 'getSchema') ? $this->component->getSchema('form') : null;
+        $schema = match (true) {
+            $this->window() !== null => $this->windowForm(),
+            method_exists($this->component, 'getSchema') => $this->component->getSchema('form'),
+            default => null,
+        };
 
         return collect($schema?->getFlatFields() ?? [])
             ->filter(fn (Field $field): bool => ! self::isSecret($field) && ! self::isInsideBuilder($field) && filled(self::plain($field->getLabel())))
@@ -574,11 +607,52 @@ class OpenPage
             $field instanceof Select && ! $field->isMultiple() => blank($state) ? '' : self::plain($field->getOptionLabel()),
             $field instanceof Select => self::plain(implode(', ', $field->getOptionLabels())),
             $field instanceof Toggle, $field instanceof Checkbox => $state ? __('Yes') : __('No'),
-            $field instanceof RichEditor => Str::limit(self::plain($field->getState()), $limit),
+            $field instanceof RichEditor => Str::limit(RichText::text($state), $limit),
+            $field instanceof TagsInput => implode(', ', (array) $state),
             $field instanceof Repeater => __('Lines: :count', ['count' => count((array) $state)]),
             is_array($state) => __('Items: :count', ['count' => count(array_filter($state))]),
             default => self::plain($state),
         };
+    }
+
+    /** A value this field had or could get, as text. */
+    public function valueText(Field $field, mixed $value, int $limit = 6000): string
+    {
+        return Str::limit(match (true) {
+            blank($value) => '',
+            $field instanceof RichEditor => RichText::text($value),
+            $field instanceof Select, $field instanceof Radio, $field instanceof ToggleButtons => collect((array) $value)
+                ->map(fn (mixed $key): string => is_scalar($key) ? self::plain(collect($field->getOptions())->mapWithKeys(fn (mixed $option, int|string $at): array => is_array($option) ? $option : [$at => $option])->get($key) ?? $key) : '')
+                ->implode(', '),
+            $field instanceof TagsInput => implode(', ', (array) $value),
+            is_array($value) => __('Items: :count', ['count' => count(array_filter($value))]),
+            default => is_string($value) ? $value : self::plain($value),
+        }, $limit);
+    }
+
+    /**
+     * @param  array<string, mixed>  $before  old values by state path, from the browser
+     * @return list<array{field: string, label: string, before?: string}>
+     */
+    public function unsavedChanges(array $before): array
+    {
+        if ($before === []) {
+            return [];
+        }
+
+        return $this->fields()->map(function (Field $field, string $path) use ($before): ?array {
+            $change = ['field' => $field->getName(), 'label' => self::plain($field->getLabel())];
+
+            if (! array_key_exists($path, $before)) {
+                // Something inside it: files, lines.
+                return collect($before)->keys()->contains(fn (string $changed): bool => str_starts_with($changed, "{$path}.")) ? $change : null;
+            }
+
+            $old = $this->valueText($field, $before[$path]);
+
+            // An editor may write the same text in another way when it loads.
+            return self::plain($old) === self::plain($this->valueText($field, $field->getRawState())) ? null : [...$change, 'before' => $old === '' ? '(empty)' : $old];
+        })->filter()->values()->all();
     }
 
     /** @return Collection<string, Field> */

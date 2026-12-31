@@ -1,22 +1,34 @@
 <?php
 
-namespace Slimani\Assistant;
+namespace Slimani\AiAssistant;
 
 use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
-use Slimani\Assistant\Livewire\AssistantPanel;
+use Slimani\AiAssistant\Commands\PruneFiles;
+use Slimani\AiAssistant\Livewire\AssistantPanel;
 
 class AssistantServiceProvider extends ServiceProvider
 {
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/../config/filament-ai-assistant.php', 'filament-ai-assistant');
+    }
+
     public function boot(): void
     {
-        $this->loadViewsFrom(__DIR__.'/../resources/views', 'filament-assistant');
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'filament-ai-assistant');
         $this->loadJsonTranslationsFrom(__DIR__.'/../lang');
-        Livewire::component('filament-assistant-panel', AssistantPanel::class);
+        Livewire::component('filament-ai-assistant-panel', AssistantPanel::class);
         FilamentAsset::register([
             Css::make('assistant', __DIR__.'/../resources/css/assistant.css'),
-        ], 'slimani/filament-assistant');
+        ], 'slimani/filament-ai-assistant');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([PruneFiles::class]);
+            $this->publishes([__DIR__.'/../config/filament-ai-assistant.php' => config_path('filament-ai-assistant.php')], 'filament-ai-assistant-config');
+            $this->publishes([__DIR__.'/../resources/views' => resource_path('views/vendor/filament-ai-assistant')], 'filament-ai-assistant-views');
+        }
     }
 }

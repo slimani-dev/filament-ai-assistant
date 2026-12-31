@@ -1,9 +1,11 @@
 <?php
 
-namespace Slimani\Assistant;
+namespace Slimani\AiAssistant;
 
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\MarkdownEditor;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -13,11 +15,12 @@ use Filament\Tables\Columns\ViewColumn;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Number;
 use Illuminate\Support\Str;
-use Slimani\Assistant\Support\FieldValue;
-use Slimani\Assistant\Support\OpenPage;
-use Slimani\Assistant\Support\PageSession;
-use Slimani\Assistant\Support\Resources;
-use Slimani\Assistant\Support\TextDiff;
+use Slimani\AiAssistant\Support\FieldValue;
+use Slimani\AiAssistant\Support\OpenPage;
+use Slimani\AiAssistant\Support\PageSession;
+use Slimani\AiAssistant\Support\Resources;
+use Slimani\AiAssistant\Support\RichText;
+use Slimani\AiAssistant\Support\TextDiff;
 
 /**
  * What an AI can do with the page beside the chat. Every method returns data for the model, and adds
@@ -25,6 +28,11 @@ use Slimani\Assistant\Support\TextDiff;
  */
 class PageTools
 {
+    /** In every message a long text is cut; read_page gives it whole. */
+    private const int SHORT = 6000;
+
+    private const int WHOLE = 60000;
+
     private ?OpenPage $page;
 
     public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources)
@@ -35,15 +43,20 @@ class PageTools
     /** @return array<string, mixed> */
     public function read(int $rows = 30, int $skip = 0, ?string $part = null): array
     {
+        // More may have been typed since the message was sent.
+        if ($this->page?->hasForm() && $this->session->lookAgain()) {
+            $this->page = $this->session->page();
+        }
+
         $page = $this->page?->part($part);
 
         if ($page === null) {
-            return ['error' => $this->page === null ? 'No page he allows you to read is open.' : "The page has no part “{$part}”.", 'parts' => $this->page?->parts()->keys()->all()];
+            return ['error' => $this->page === null ? 'No page the user allows you to read is open.' : "The page has no part “{$part}”.", 'parts' => $this->page?->parts()->keys()->all()];
         }
 
         $this->session->push(Reply::make()->step(__('Read :page', ['page' => $page->title()])));
 
-        return $this->describe($page, min(100, max(1, $rows)), max(0, $skip), withParts: blank($part));
+        return $this->describe($page, min(100, max(1, $rows)), max(0, $skip), withParts: blank($part), text: self::WHOLE);
     }
 
     /** The open page in short, for the assistant to know from the start. @return array<string, mixed>|null */
@@ -53,13 +66,16 @@ class PageTools
     }
 
     /** @return array<string, mixed> */
-    private function describe(OpenPage $page, int $rows, int $skip, bool $withParts = true): array
+    private function describe(OpenPage $page, int $rows, int $skip, bool $withParts = true, int $text = self::SHORT): array
     {
         $controls = $page->controls()->map(fn (array $control): array => array_filter(['now' => $control['current'] ?? null, 'options' => $control['options'] ?? null]) ?: ['now' => 'not set'])->all();
 
-        return ['title' => $page->title()] + array_filter(['controls' => $controls]) + $page->context() + ($page->figures() ?? match (true) {
+        return ['title' => $page->title()] + array_filter([
+            'window' => $page->window() === null ? null : 'This is a window or slide-over open over the page, and its form is what the user means by “this”.',
+            'controls' => $controls,
+        ]) + $page->context() + ($page->figures() ?? match (true) {
             $page->hasTable() => $this->table($page, $rows, $skip),
-            $page->hasForm() => $this->form($page),
+            $page->hasForm() => $this->form($page, $text),
             default => ['kind' => 'record', 'fields' => $page->entries(), 'empty' => $page->emptyEntries()],
         }) + ($withParts ? array_filter(['parts' => $page->parts()->map(fn (OpenPage $part): array => $this->describe($part, min($rows, 10), 0, false))->all()]) : []);
     }
@@ -85,7 +101,7 @@ class PageTools
             }
 
             if (! $this->page->shows($part)) {
-                $problems[] = "“{$part->title()}” is not loaded on his screen. Change the section to it first; you can already read it with read_page.";
+                $problems[] = "“{$part->title()}” is not loaded on the user’s screen. Change the section to it first; you can already read it with read_page.";
 
                 continue;
             }
@@ -132,7 +148,7 @@ class PageTools
         $read = rescue(fn (): ?OpenPage => OpenPage::visit($resource, $found), report: false);
 
         if ($read === null) {
-            return ['error' => 'He may not read this, or it is locked.'];
+            return ['error' => 'The user may not read this, or it is locked.'];
         }
 
         if ($found === null && filled($search)) {
@@ -155,7 +171,7 @@ class PageTools
         foreach (array_slice($items, 0, 4) as $item) {
             [$resource, $record, $error] = $this->locate($item['page'], $item['record'] ?? null);
             $link = $error !== null ? null : ($record === null ? $this->resources->listLink($resource) : $this->resources->button($resource, $record));
-            $link === null ? $problems[] = $error ?? 'He may not open this.' : $links[] = $link;
+            $link === null ? $problems[] = $error ?? 'The user may not open this.' : $links[] = $link;
         }
 
         $this->session->push(Reply::make()->view($links));
@@ -180,15 +196,15 @@ class PageTools
 
         return $found->count() === 1 ? [$resource, $found->first(), null] : [$resource, null, $found->isEmpty()
             ? ['error' => "Nothing matches “{$record}”."]
-            : ['error' => 'Several match. Ask him which one.', 'matches' => $found->map(fn (Model $item): array => ['id' => $item->getKey(), 'title' => OpenPage::plain($resource::getRecordTitle($item))])->values()->all()]];
+            : ['error' => 'Several match. Ask the user which one.', 'matches' => $found->map(fn (Model $item): array => ['id' => $item->getKey(), 'title' => OpenPage::plain($resource::getRecordTitle($item))])->values()->all()]];
     }
 
     /** @return array{note: string} */
     private static function pending(string $how): array
     {
         return ['note' => $how === 'later'
-            ? 'It happens on his screen together with your answer. You cannot read the result.'
-            : 'His browser did not answer, so it may not have happened. Say so.'];
+            ? 'It happens on the user’s screen together with your answer. You cannot read the result.'
+            : 'The user’s browser did not answer, so it may not have happened. Say so.'];
     }
 
     /**
@@ -225,7 +241,7 @@ class PageTools
 
         $this->session->push($reply);
 
-        return ['shown_to_him' => 'These numbers are now on his screen as cards. Do not repeat them: say what matters in one or two sentences.',
+        return ['shown_to_the_user' => 'These numbers are now on the user’s screen as cards. Do not repeat them: say what matters in one or two sentences.',
             'rows' => $total, 'totals' => $amounts, 'split' => $groups,
             'missing' => array_map(fn (array $gap): array => ['label' => $gap['label'], 'count' => $gap['count'], 'examples' => array_column($gap['records'], 'label')], $missing)];
     }
@@ -243,11 +259,18 @@ class PageTools
         [$reply, $done, $problems] = self::fillReply($this->page, $values);
         $actions = $reply->actions;
         $reply->actions = [];
-        $this->session->push($reply);
         $how = $actions === [] ? 'done' : $this->session->act($actions);
         $this->page = $this->session->page();
 
-        return ['filled' => $done, 'problems' => $problems, 'note' => 'He sees the filled fields. Nothing is saved: he checks and saves, unless he asked you to save.']
+        // Left as they were typed meanwhile, with a proposal in the chat.
+        $open = $how === 'done' && $this->page?->hasForm() ? $this->page->fields() : collect();
+        $kept = collect($actions[0]['fields'] ?? [])
+            ->map(fn (array $item): ?Field => ($field = $open->get($item['path'])) !== null && $this->page->valueText($field, $field->getRawState()) !== $this->page->valueText($field, $item['value']) ? $field : null)
+            ->filter()->map(fn (Field $field): string => OpenPage::plain($field->getLabel()))->values()->all();
+        $this->session->push($reply->withoutFields($kept));
+
+        return ['filled' => array_values(array_diff($done, $kept))] + ($kept === [] ? [] : ['kept_the_users_text' => $kept, 'kept_note' => 'The user changed these while you worked, so they were not overwritten. Your version is in the chat for the user to accept.'])
+            + ['problems' => $problems, 'note' => 'The user sees the filled fields. Nothing is saved: the user checks and saves, unless you were asked to save.']
             + ($how === 'done' ? ['still_missing' => $this->page?->hasForm() ? $this->page->missingFields()->map(fn (Field $field): string => OpenPage::plain($field->getLabel()))->values()->all() : []] : ['screen' => self::pending($how)['note']]);
     }
 
@@ -278,7 +301,7 @@ class PageTools
             }
 
             $fill[] = ['path' => $field->getStatePath(), 'value' => $value, 'live' => $field->isLive() || $field->isLiveOnBlur()];
-            $done[] = ['label' => OpenPage::plain($field->getLabel()), 'value' => Str::limit(self::shown($field, $value, $typed), 200), 'state' => 'done'];
+            $done[] = ['label' => OpenPage::plain($field->getLabel()), 'value' => Str::limit($field instanceof RichEditor ? RichText::text($value) : self::shown($field, $value, $typed), 200), 'state' => 'done'];
         }
 
         // Fields that change others go first.
@@ -290,6 +313,33 @@ class PageTools
         $problems === [] ?: $reply->text(implode("\n", $problems));
 
         return [$reply, array_column($done, 'label'), $problems];
+    }
+
+    /**
+     * For fields that changed after they were read: the value of the assistant beside the user’s, to accept or not.
+     *
+     * @param  list<array{path: string, value: mixed}>  $fields
+     */
+    public static function keptReply(OpenPage $page, array $fields): ?Reply
+    {
+        $open = $page->fields();
+        $changes = [];
+
+        foreach ($fields as $item) {
+            $field = $open->get((string) ($item['path'] ?? ''));
+            $new = $item['value'] ?? null;
+
+            if ($field === null || $field->isDisabled()) {
+                continue;
+            }
+
+            $changes[] = [
+                'path' => $field->getStatePath(), 'label' => OpenPage::plain($field->getLabel()), 'old' => $field->getRawState(), 'new' => $new,
+                'diff' => TextDiff::words($page->fieldValue($field, 6000), $page->valueText($field, $new)),
+            ];
+        }
+
+        return $changes === [] ? null : Reply::make(__('You changed this while I was working, so I left it as you wrote it. My version, if you want it:'))->changes($changes);
     }
 
     /**
@@ -309,23 +359,32 @@ class PageTools
         foreach ($texts as $item) {
             $field = $this->page->field((string) ($item['field'] ?? ''));
 
-            if (! $field instanceof TextInput && ! $field instanceof Textarea || $field->isDisabled()) {
-                $problems[] = 'Cannot propose a text for “'.($item['field'] ?? '').'”: not a plain text field. Write it in your answer instead.';
+            $rich = $field instanceof RichEditor;
+
+            if ($field === null || (! $rich && ! self::isPlainText($field)) || $field->isDisabled() || ($rich && RichText::hasMoreThanText($field->getRawState()))) {
+                $problems[] = 'Cannot propose a text for “'.($item['field'] ?? '').'”: not a text field, or it has pictures or blocks. Write it in your answer instead.';
 
                 continue;
             }
 
-            $old = (string) $field->getRawState();
+            $old = $rich ? $field->getRawState() : (string) $field->getRawState();
             $new = (string) ($item['text'] ?? '');
 
+            if ($rich && $new !== '') {
+                $new = RichText::document($field, $new);
+            }
+
             if ($new !== '' && $new !== $old) {
-                $changes[] = ['path' => $field->getStatePath(), 'label' => OpenPage::plain($field->getLabel()), 'old' => $old, 'new' => $new, 'diff' => TextDiff::words($old, $new)];
+                $changes[] = [
+                    'path' => $field->getStatePath(), 'label' => OpenPage::plain($field->getLabel()), 'old' => $old, 'new' => $new,
+                    'diff' => $rich ? TextDiff::words(RichText::text($old), RichText::text($new)) : TextDiff::words($old, $new),
+                ];
             }
         }
 
         $changes === [] ?: $this->session->push(Reply::make()->step(__('Text fields checked: :count', ['count' => count($texts)]))->changes($changes));
 
-        return ['proposed' => array_column($changes, 'label'), 'problems' => $problems, 'note' => 'He sees each change marked, with Accept and Undo. Do not repeat the texts.'];
+        return ['proposed' => array_column($changes, 'label'), 'problems' => $problems, 'note' => 'The user sees each change marked, with Accept and Undo. Do not repeat the texts.'];
     }
 
     /**
@@ -343,7 +402,7 @@ class PageTools
         if ($mode === 'create') {
             return $resource::hasPage('create') && $resource::canCreate()
                 ? $this->goTo($resource::getUrl('create'), __('New :item', ['item' => $resource::getModelLabel()]), $values)
-                : ['error' => 'He cannot create this from a page.'];
+                : ['error' => 'The user cannot create this from a page.'];
         }
 
         if ($found === null) {
@@ -354,7 +413,7 @@ class PageTools
         $link = $links->get($mode === 'edit' || $values !== [] ? 'edit' : 'view') ?? $links->first();
 
         return $link === null
-            ? ['error' => 'He may not open this record.']
+            ? ['error' => 'The user may not open this record.']
             : $this->goTo($link['url'], OpenPage::plain($resource::getRecordTitle($found)), $values);
     }
 
@@ -364,12 +423,12 @@ class PageTools
         $method = $this->page?->submitMethod();
 
         if ($method === null) {
-            return ['error' => 'No form that can be saved is open.'];
+            return ['error' => $this->page?->window() === null ? 'No form that can be saved is open.' : 'The button of this window is for the user to press: ask them to check it and press it.'];
         }
 
         $this->session->push(Reply::make()->step(__('Pressed the form’s save button'))->submit($method, $this->page->path()));
 
-        return ['note' => 'The form is being saved with its own button. He then sees a card with the saved record, or the fields to correct. Do not say it is saved, say you are saving it.'];
+        return ['note' => 'The form is being saved with its own button. The user then sees a card with the saved record, or the fields to correct. Do not say it is saved, say you are saving it.'];
     }
 
     /** After a real save: what was saved, and where to go from there. */
@@ -427,27 +486,37 @@ class PageTools
                 'id' => $record->getKey(),
                 ...$columns->mapWithKeys(fn (Column $column): array => [OpenPage::plain($column->getLabel()) => Str::limit($page->cell($column, $record), 160)])->filter(filled(...))->all(),
             ])->all(),
-            'kind_note' => 'With his search and filters. An absent column is empty. For counts and totals use show_table_summary, do not add up rows yourself.',
+            'kind_note' => 'With the user’s search and filters. An absent column is empty. For counts and totals use show_table_summary, do not add up rows yourself.',
         ];
     }
 
     /** @return array<string, mixed> */
-    private function form(OpenPage $page): array
+    private function form(OpenPage $page, int $limit): array
     {
         return [
             'kind' => 'form',
-            'note' => 'With what he typed and did not save yet.',
+            'note' => 'With what was typed and not saved yet. unsaved_changes: what is different since the user opened or last saved this form, with the text before.',
             'fields' => $page->fields()->map(fn (Field $field): array => array_filter([
                 'field' => $field->getName(),
                 'label' => OpenPage::plain($field->getLabel()),
                 'type' => Str::snake(class_basename($field), ' '),
-                'value' => $field instanceof TextInput || $field instanceof Textarea ? Str::limit((string) $field->getRawState(), 6000) : $page->fieldValue($field, 6000),
+                'value' => Str::limit($value = match (true) {
+                    self::isPlainText($field) => (string) $field->getRawState(),
+                    $field instanceof RichEditor => RichText::html($field->getRawState()),
+                    default => $page->fieldValue($field, self::WHOLE),
+                }, $limit),
+                'cut' => mb_strlen($value) > $limit ? 'Use read_page for the whole text before rewriting it.' : null,
                 'options' => $this->options($field),
                 'required' => $field->isRequired(),
                 'read_only' => $field->isDisabled(),
             ], fn (mixed $value): bool => ! in_array($value, [null, false, '', []], true)))->values()->all(),
             'missing' => $page->missingFields()->map(fn (Field $field): string => OpenPage::plain($field->getLabel()))->values()->all(),
-        ];
+        ] + array_filter(['unsaved_changes' => $page === $this->page ? $page->unsavedChanges($this->session->before()) : []]);
+    }
+
+    private static function isPlainText(?Field $field): bool
+    {
+        return $field instanceof TextInput || $field instanceof Textarea || $field instanceof MarkdownEditor;
     }
 
     /** @return list<string> */

@@ -1,5 +1,21 @@
 <script data-navigate-once>
-    window.slimaniAssistant = ($wire) => ({
+    // A window of Filament keeps the focus inside itself. The chat stands beside it, so it may be written in all the same.
+    window.filamentAiAssistantFocus ??= (() => {
+        const beside = (event) => {
+            const windows = [...document.querySelectorAll('.fi-modal.fi-modal-open')];
+            return event.target.closest?.('.sla') && windows.length > 0 && ! windows.some((el) => el.closest('.sla'));
+        };
+        window.addEventListener('focusin', (event) => { if (beside(event)) event.stopImmediatePropagation(); }, true);
+        window.addEventListener('keydown', (event) => {
+            if (! ['Tab', 'Escape'].includes(event.key) || ! beside(event)) return;
+            event.stopImmediatePropagation();
+            // Escape leaves the chat first; the window and what was typed in it stay.
+            if (event.key === 'Escape') event.target.blur();
+        }, true);
+        return true;
+    })();
+
+    window.filamentAiAssistant = ($wire) => ({
         open: localStorage.getItem('sla-open') === '1',
         reading: true,
         busy: false,
@@ -12,7 +28,8 @@
         draft: '',
         then: null,
         here: location.href,
-        clean: null,
+        clean: {},
+        seen: null,
         context: { title: null, detail: null, suggestions: [] },
 
         init() {
@@ -21,7 +38,7 @@
             new MutationObserver(() => this.down()).observe(this.$refs.body, { childList: true, subtree: true });
             // Ticking rows, filtering or searching changes what is being looked at.
             Livewire.hook('commit', ({ component, succeed }) => succeed(() => {
-                if (component.id === this.page()?.__instance.id) this.lookSoon();
+                if (component.id !== $wire.__instance.id && (component.id === this.page()?.__instance.id || component.ephemeral.mountedActions?.length)) this.lookSoon();
             }));
             document.addEventListener('change', (event) => { if (event.target.closest?.('.fi-ta')) this.lookSoon(); });
         },
@@ -61,14 +78,67 @@
 
         // --- The page beside the chat ------------------------------------------------------
         page() {
-            const id = document.querySelector('.fi-page')?.closest('[wire\\:id]')?.getAttribute('wire:id');
-            return id ? Livewire.find(id) : null;
+            // The window or slide-over on top, when it has a form; else the page itself.
+            const over = [...document.querySelectorAll('.fi-modal.fi-modal-open')].filter((el) => ! el.closest('.sla')).reverse()
+                .map((el) => this.owner(el)).find((part) => part && this.root(part) !== 'data' && Object.keys(part.$get(this.root(part)) ?? {}).length);
+            return over ?? this.owner(document.querySelector('.fi-page'));
         },
-        values(page) { return JSON.stringify(page?.__instance.ephemeral.data ?? null); },
+        owner(el) {
+            while (el) {
+                const found = el.closest('[wire\\:id]');
+                if (found) return Livewire.find(found.getAttribute('wire:id')) ?? null;
+                while (el && ! el._x_teleportBack) el = el.parentElement;
+                el = el?._x_teleportBack;
+            }
+            return null;
+        },
+        // Where the values of the form in front are kept.
+        root(page) {
+            const open = page?.__instance.ephemeral.mountedActions?.length;
+            return open ? `mountedActions.${open - 1}.data` : 'data';
+        },
+        values(page) { return JSON.stringify(page?.$get(this.root(page)) ?? null); },
+        // Which form it is: a window for another record is another form.
+        form(page) {
+            return page && [page.__instance.id, this.root(page), JSON.stringify((page.__instance.ephemeral.mountedActions ?? []).map(({ name, arguments: given, context }) => [name, given, context]))].join('|');
+        },
+        // The form as it was when it opened.
+        opened(page) { return JSON.parse(this.clean[this.form(page)] ?? 'null'); },
+        watch() {
+            const page = this.page(), key = this.form(page);
+            if (! page) return;
+            // A closed window begins anew the next time.
+            if (this.root(page) === 'data') this.clean = Object.fromEntries(Object.entries(this.clean).filter(([form]) => form.split('|')[1] === 'data'));
+            this.clean[key] ??= this.values(page);
+        },
+        // The form as the assistant last read it, to tell what was typed since.
+        remember() {
+            const page = this.page();
+            this.seen = page ? { form: this.form(page), root: this.root(page), data: JSON.parse(this.values(page)) } : null;
+        },
+        // PHP writes an empty object as a list.
+        same(a, b) { const text = (value) => JSON.stringify(value ?? null).replaceAll('{}', '[]'); return text(a) === text(b); },
+        inside(path, root) { return path.slice(root.length + 1).split('.'); },
+        at(data, path, root) { return this.inside(path, root).reduce((value, key) => value?.[key], data); },
+        // What differs between two states of a form: the path and the old value. Lists and rich texts count as one value.
+        differences(old, now, path) {
+            const deep = (value) => value && typeof value === 'object' && ! Array.isArray(value) && value.type !== 'doc';
+            if (this.same(old, now)) return [];
+            if (! deep(old ?? {}) || ! deep(now)) return [{ path, old: old ?? null }];
+            return [...new Set([...Object.keys(old ?? {}), ...Object.keys(now)])].flatMap((key) => this.differences(old?.[key], now[key], `${path}.${key}`));
+        },
+        // What was changed and not saved, with what it said before.
+        unsaved() {
+            const page = this.reading ? this.page() : null, clean = page && this.opened(page);
+            if (! page || ! clean) return null;
+            const short = (old) => typeof old === 'string' ? old.slice(0, 20000) : (JSON.stringify(old)?.length > 50000 ? null : old);
+            return JSON.stringify(Object.fromEntries(this.differences(clean, JSON.parse(this.values(page)), this.root(page)).slice(0, 60).map(({ path, old }) => [path, short(old)])));
+        },
         selected() { return [...document.querySelectorAll('.fi-page .fi-ta-record-checkbox:checked')].map((box) => box.value); },
         async state(always = false) {
             const page = this.reading || always ? this.page() : null;
             if (! page) return [null, [], []];
+            this.watch();
             // Send what was typed but not synced yet, so the server sees the form as it is now.
             if (JSON.stringify(page.__instance.ephemeral) !== JSON.stringify(page.__instance.canonical)) await page.$commit();
             // The charts, figures and tables inside the page.
@@ -77,6 +147,7 @@
             return [page.__instance.snapshotEncoded, this.selected(), around];
         },
         async look() {
+            this.watch();
             if (! this.open) return;
             this.context = await $wire.look(...(await this.state()).slice(0, 2));
         },
@@ -84,7 +155,8 @@
         async arrived() {
             this.show();
             this.here = location.href;
-            this.clean = this.values(this.page());
+            this.clean = {};
+            this.watch();
             const next = this.then;
             this.then = null;
             if (next) await next();
@@ -114,7 +186,8 @@
             try {
                 if (files.length) await new Promise((done, failed) => $wire.uploadMultiple('files', files.map((file) => Alpine.raw(file.file)), done, failed));
                 const [snapshot, selected, around] = await this.state();
-                await $wire.ask(text, snapshot, selected, location.href, around, files.map((file) => file.preview));
+                this.remember();
+                await $wire.ask(text, snapshot, selected, location.href, around, files.map((file) => file.preview), this.unsaved());
             } catch (error) {
                 // Nothing typed or attached is lost.
                 [this.draft, this.files] = [text, files];
@@ -154,9 +227,12 @@
         },
         // In the middle of an answer: do it, then show the assistant how the page looks now.
         async act({ token, id, actions }) {
-            for (const action of actions) await this.run(action);
+            // Only looking again, and the page is no longer there: what was read before stays.
+            if (actions.some((action) => action.type === 'look' && action.path && action.path !== location.pathname)) return;
+            for (const action of actions.filter((action) => action.type !== 'look')) await this.run(action);
             const [snapshot, selected, around] = await this.state();
-            await $wire.acted(token, id, snapshot, selected, location.href, around);
+            this.remember();
+            await $wire.acted(token, id, snapshot, selected, location.href, around, this.unsaved());
         },
         async answered(actions) {
             for (const action of actions ?? []) await this.run(action);
@@ -165,16 +241,17 @@
         },
 
         // --- What the assistant may do to the page -----------------------------------------
+        left() {
+            new FilamentNotification().title(@js(__('You left the page this was for'))).body(@js(__('Nothing was changed. Ask me again there.'))).warning().send();
+            return false;
+        },
         async run(action) {
-            if (action.path && action.path !== location.pathname) {
-                new FilamentNotification().title(@js(__('You left the page this was for'))).body(@js(__('Nothing was changed. Ask me again there.'))).warning().send();
-                return;
-            }
+            if (action.path && action.path !== location.pathname) return this.left();
             // On a phone the panel covers the page: step aside to show the result.
             if (window.innerWidth < 1024 && this.open) this.toggle();
             if (action.type === 'open') await this.go(action);
             if (action.type === 'set') await this.change(action);
-            if (action.type === 'fill') for (const field of action.fields) await this.set(field.path, field.value);
+            if (action.type === 'fill') await this.fill(action.fields);
             if (action.type === 'submit') await this.submit(action);
         },
         async go(action) {
@@ -190,6 +267,7 @@
             }
             if (! action.fill.length) return;
             const [snapshot] = await this.state(true);
+            this.remember();
             for (const step of await $wire.fillOpened(action.fill, snapshot, location.href)) await this.run(step);
         },
         // A filter, a search, an order, a tab or a period.
@@ -227,14 +305,37 @@
             await new Promise((done) => setTimeout(done, 600));
             if (location.href !== from || ! this.then) return;
             this.then = null;
-            const wrong = document.querySelector('.fi-page .fi-fo-field-wrp-error-message');
+            const wrong = [...document.querySelectorAll('.fi-page .fi-fo-field-wrp-error-message, .fi-modal-open .fi-fo-field-wrp-error-message')].find((el) => el.offsetParent);
             if (wrong) return wrong.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            this.clean = this.values(page);
+            if (page.__instance.id === this.page()?.__instance.id) this.clean[this.form(page)] = this.values(page);
             await saved();
         },
+        // Never over something typed since the assistant read the form: that field gets a proposal instead.
+        async fill(fields) {
+            const page = this.page(), root = this.root(page);
+            if (! page) return;
+            // The window it was for was closed, or another one is open.
+            if (fields.some(({ path }) => ! path.startsWith(`${root}.`)) || (root !== 'data' && this.seen && this.seen.form !== this.form(page))) return this.left();
+            const read = this.seen?.form === this.form(page) ? this.seen.data : this.opened(page);
+            const kept = fields.filter(({ path, value }) => read && ! this.same(this.at(read, path, root), page.$get(path)) && ! this.same(value, page.$get(path)));
+            for (const field of fields) if (! kept.includes(field)) await this.set(field.path, field.value);
+            if (! kept.length) return;
+            const [snapshot] = await this.state(true);
+            await $wire.kept(kept.map(({ path, value }) => ({ path, value })), snapshot, location.href);
+        },
         async set(path, value) {
-            await this.page().$set(path, value);
-            const id = path.replace(/^data\./, 'form.');
+            const page = this.page(), root = this.root(page), before = JSON.parse(this.values(page));
+            await page.$set(path, value);
+            // A rich editor puts the text in its own form first.
+            if (value && typeof value === 'object') await new Promise((done) => setTimeout(done, 300));
+            // This one and the fields it changed are known, what was typed elsewhere is not.
+            const after = JSON.parse(this.values(page));
+            if (this.seen?.data && this.seen.form === this.form(page)) for (const change of this.differences(before, after, root)) {
+                const keys = this.inside(change.path, root), last = keys.pop();
+                const into = keys.reduce((data, key) => data?.[key], this.seen.data);
+                if (into && typeof into === 'object') into[last] = this.at(after, change.path, root);
+            }
+            const id = (root === 'data' ? 'form' : `mountedActionSchema${root.split('.')[1]}`) + path.slice(root.length);
             const field = (document.getElementById(id) ?? document.querySelector(`[id^="${CSS.escape(id)}"]`))?.closest('.fi-fo-field');
             if (! field) return;
             field.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -242,19 +343,22 @@
             setTimeout(() => field.classList.remove('sla-filled'), 2200);
         },
         // Accept or undo one correction, only when the text is still the one that was checked.
-        async put(path, from, to) {
+        async put(change, undo = false) {
+            const { path } = change, from = undo ? change.new : change.old, to = undo ? change.old : change.new;
             const page = this.page();
-            if (! page || (page.$get(path) ?? '') !== from) {
+            if (page && ! path.startsWith(`${this.root(page)}.`)) return this.left();
+            if (! page || ! this.same(page.$get(path) || '', from || '')) {
                 new FilamentNotification().title(@js(__('This text changed since I checked it'))).body(@js(__('Ask me to proofread again.'))).warning().send();
                 return false;
             }
             await this.set(path, to);
+            change[undo ? 'old' : 'new'] = JSON.parse(JSON.stringify(page.$get(path) ?? ''));
             return true;
         },
         async refresh() {
             const page = this.page();
             // Never over something typed and not saved.
-            if (page && this.clean !== 'null' && this.values(page) !== this.clean) return;
+            if (page && this.opened(page) && ! this.same(JSON.parse(this.values(page)), this.opened(page))) return;
             await Promise.all([...document.querySelectorAll('.fi-page')].flatMap((el) => [el.closest('[wire\\:id]'), ...el.querySelectorAll('[wire\\:id]')])
                 .filter((el, i, all) => el && all.indexOf(el) === i).map((el) => Livewire.find(el.getAttribute('wire:id')))
                 // What is further down and not loaded yet will be fresh anyway.

@@ -1,6 +1,6 @@
 <?php
 
-namespace Slimani\Assistant\Support;
+namespace Slimani\AiAssistant\Support;
 
 use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Model;

@@ -1,0 +1,175 @@
+# Filament AI Assistant
+
+[![Tests](https://img.shields.io/github/actions/workflow/status/slimani-dev/filament-ai-assistant/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/slimani-dev/filament-ai-assistant/actions/workflows/run-tests.yml)
+[![PHPStan](https://img.shields.io/github/actions/workflow/status/slimani-dev/filament-ai-assistant/phpstan.yml?branch=main&label=phpstan&style=flat-square)](https://github.com/slimani-dev/filament-ai-assistant/actions/workflows/phpstan.yml)
+[![Latest version](https://img.shields.io/packagist/v/slimani/filament-ai-assistant.svg?style=flat-square)](https://packagist.org/packages/slimani/filament-ai-assistant)
+[![License](https://img.shields.io/packagist/l/slimani/filament-ai-assistant.svg?style=flat-square)](LICENSE)
+
+An AI assistant that sits beside your Filament pages. It sees what is on the screen, also what was typed and not saved yet, and works the page with you: it fills forms, corrects texts, filters tables, opens pages, and uses the tools you write.
+
+## What it does
+
+- **Reads the open page**: tables with their search, filters and ticked rows, forms with unsaved changes, records, charts, figures, slide-overs.
+- **Fills forms in front of the user**, with real options ("the client called Harbour"), and never saves by itself. A field the user changed meanwhile is not overwritten: the new value is proposed instead.
+- **Corrects texts** with every change marked, and Accept and Undo. Plain text, Markdown and rich editors.
+- **Works the page**: search, filters, order, tabs, chart periods.
+- **Sums up tables** with numbers counted by the database, not by the model.
+- **Knows the rest of the panel**: it reads or opens any resource, with the permissions of the user.
+- **Uses your own tools**, and asks the user first for the ones that need a yes.
+- Files (pictures, PDF, text), several chats, a resizable panel, dark mode, mobile, English, French and Arabic (right to left).
+
+It works with every text provider of [laravel/ai](https://laravel.com/docs/ai): OpenAI, Anthropic, Gemini, Ollama, OpenRouter and others.
+
+## Requirements
+
+PHP 8.3+, Laravel 12.62+ or 13.15+, Filament 5, and a queue worker (recommended).
+
+## Installation
+
+```bash
+composer require slimani/filament-ai-assistant
+php artisan filament:assets
+```
+
+Conversations are remembered with `laravel/ai`. If your app does not use it yet, publish its config and tables:
+
+```bash
+php artisan vendor:publish --provider="Laravel\Ai\AiServiceProvider"
+php artisan migrate
+```
+
+Put the key of your provider in `.env`, such as `OPENAI_API_KEY=…`, and choose the default provider in `config/ai.php`.
+
+Add the plugin to your panel:
+
+```php
+use Slimani\AiAssistant\AssistantPlugin;
+
+$panel->plugin(
+    AssistantPlugin::make()
+        ->instructions('This is the back office of a news website. Articles are written in French.')
+);
+```
+
+Run a queue worker, and an **Ask** button appears in the top bar.
+
+```bash
+php artisan queue:work
+```
+
+> With `QUEUE_CONNECTION=sync` it works too, but the request waits for the answer, and what the assistant does on the page happens together with the answer instead of during it.
+
+## Options
+
+```php
+AssistantPlugin::make()
+    ->instructions(fn (): string => 'You talk to '.auth()->user()->name.'.')
+    ->provider('gemini', 'the-model-you-want')            // default: config/ai.php
+    ->provider(['gemini' => null, 'openai' => null])      // or several, tried in this order
+    ->tools([SearchArticles::class, PublishArticle::class])
+    ->visible(fn (): bool => auth()->user()->isEditor())  // who sees the assistant
+    ->rateLimit(20)                                       // messages a minute for each user
+    ->suggestions(fn (?OpenPage $page): ?array => null)   // the cards of an empty chat
+    ->settings(MyAssistantSettings::class)                // a Livewire component behind a gear
+    ->agent(MyAgent::class)                               // see "Your own agent"
+    ->engine(MyEngine::class);                            // see "Your own engine"
+```
+
+Queue, time limit and file disk are in the config:
+
+```bash
+php artisan vendor:publish --tag="filament-ai-assistant-config"
+```
+
+Files sent in the chat stay on that disk. Clean them up from your scheduler:
+
+```php
+Schedule::command('filament-ai-assistant:prune --days=30')->daily();
+```
+
+## Your own tools
+
+A tool is a class of `laravel/ai` (`php artisan make:tool SearchArticles`):
+
+```php
+class SearchArticles implements Tool
+{
+    public function description(): string
+    {
+        return 'Finds articles by a word in their title.';
+    }
+
+    public function handle(Request $request): string
+    {
+        return Article::query()->where('title', 'like', "%{$request['word']}%")
+            ->limit(10)->get(['id', 'title', 'status'])->toJson();
+    }
+
+    public function schema(JsonSchema $schema): array
+    {
+        return ['word' => $schema->string()->required()];
+    }
+}
+```
+
+It runs with the user signed in, so `auth()->user()`, policies and the Filament tenant work as usual. **Check permissions in your tools as you would in a controller.**
+
+[More about tools](docs/tools.md): asking for a yes, tools that work on the open page, tools per user, Laravel MCP tools.
+
+## Your own pages
+
+Resources and widgets need nothing. A custom page can tell the assistant what it shows and what can be changed:
+
+```php
+public string $day = '2027-01-05';
+
+public function assistantContext(): array
+{
+    return ['meetings' => $this->meetings()->map->only(['id', 'title', 'time'])->all()];
+}
+
+public function assistantControls(): array
+{
+    return ['day (YYYY-MM-DD)' => ['path' => 'day', 'current' => $this->day]];
+}
+```
+
+[More about pages](docs/pages.md): what is read, controls with choices, slide-overs, what is never read.
+
+## Your own agent
+
+Extend `Slimani\AiAssistant\Ai\PanelAgent` to change the general instructions, the page tools, the middleware or the length of the memory, and give it to `->agent()`. [Example](docs/engines.md#your-own-agent)
+
+## Your own engine
+
+The chat and the page tools do not depend on `laravel/ai`. Implement `Slimani\AiAssistant\Engines\Engine` to answer with anything else. [How](docs/engines.md)
+
+## Privacy and safety
+
+- What is on the open page is sent to your AI provider with each message. The user can hide the page with the eye button under the chat.
+- Password fields, and fields or entries named like a secret (password, secret, token, credential, api key), are never read. Blocks of a `Builder` are never read either.
+- The state of the page comes signed from Livewire: a changed one is refused. Everything is read with the resource's own permissions.
+- Nothing is saved or deleted by the page tools. Only a create or edit form can be saved, with its own button, when the user asks.
+- The state of the page is kept encrypted in the cache while an answer is written. Conversations are stored by `laravel/ai` in your database.
+
+## Something does not work
+
+| | |
+|---|---|
+| "Working…" for minutes | No queue worker is running, or it was not restarted after a deploy (`php artisan queue:restart`). |
+| No styles | `php artisan filament:assets` |
+| "The AI is not connected" | The key in `.env` is missing or wrong. |
+| A slow answer comes twice | Set `ASSISTANT_TIMEOUT` below the `retry_after` of the queue connection. |
+| Links open the wrong domain | Links are made in the queue: set `APP_URL`. |
+| It does not do things on the page | The cache must be shared by the web server and the worker: not `array`. |
+
+## Development
+
+```bash
+composer install
+composer test
+composer analyze
+composer pint
+```
+
+See [CONTRIBUTING](CONTRIBUTING.md), [CHANGELOG](CHANGELOG.md) and [SECURITY](SECURITY.md). MIT license.

@@ -1,13 +1,16 @@
 <?php
 
-namespace Slimani\Assistant\Support;
+namespace Slimani\AiAssistant\Support;
 
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\MarkdownEditor;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -37,7 +40,11 @@ class FieldValue
             $field instanceof TextInput && $field->isNumeric() => is_numeric($number = str_replace([' ', ','], ['', '.'], $typed))
                 ? [$number + 0, null]
                 : [null, __(':field must be a number.', ['field' => $label])],
-            $field instanceof TextInput, $field instanceof Textarea => [$typed, null],
+            $field instanceof TextInput, $field instanceof Textarea, $field instanceof MarkdownEditor => [$typed, null],
+            $field instanceof RichEditor => RichText::hasMoreThanText($field->getRawState())
+                ? [null, __('“:field” has pictures or blocks that a new text would remove.', ['field' => $label])]
+                : [RichText::document($field, $typed), null],
+            $field instanceof TagsInput => [collect(preg_split('/[,،;\n]+/u', $typed))->map(fn (string $tag): string => trim($tag))->filter()->unique()->values()->all(), null],
             default => [null, __('I cannot fill this field yet: :field.', ['field' => $label])],
         };
     }

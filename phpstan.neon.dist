@@ -1,0 +1,13 @@
+includes:
+    - phpstan-baseline.neon
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 5
+    phpVersion:
+        min: 80300
+        max: 80500
+    paths:
+        - src
+    tmpDir: build/phpstan
+    checkOctaneCompatibility: true

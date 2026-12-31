@@ -1,6 +1,6 @@
 <?php
 
-namespace Slimani\Assistant;
+namespace Slimani\AiAssistant;
 
 use Closure;
 use Filament\Contracts\Plugin;
@@ -9,15 +9,36 @@ use Filament\Panel;
 use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
+use Laravel\Ai\Enums\Lab;
 use Livewire\Component;
-use Slimani\Assistant\Engines\Engine;
+use Slimani\AiAssistant\Ai\PanelAgent;
+use Slimani\AiAssistant\Engines\AiEngine;
+use Slimani\AiAssistant\Engines\Engine;
+use Slimani\AiAssistant\Support\OpenPage;
 
 class AssistantPlugin implements Plugin
 {
     use EvaluatesClosures;
 
     /** @var class-string<Engine> */
-    protected string $engine;
+    protected string $engine = AiEngine::class;
+
+    /** @var class-string<PanelAgent> */
+    protected string $agent = PanelAgent::class;
+
+    /** @var Lab|array<array-key, mixed>|string|Closure|null */
+    protected Lab|array|string|Closure|null $provider = null;
+
+    protected string|Closure|null $model = null;
+
+    protected string|Closure|null $instructions = null;
+
+    /** @var list<array<int, object|class-string>|Closure> */
+    protected array $tools = [];
+
+    protected ?Closure $suggestions = null;
+
+    protected int $rateLimit = 20;
 
     protected bool|Closure $visible = true;
 
@@ -32,12 +53,12 @@ class AssistantPlugin implements Plugin
     public static function get(): static
     {
         /** @var static */
-        return Filament::getCurrentOrDefaultPanel()->getPlugin('filament-assistant');
+        return Filament::getCurrentOrDefaultPanel()->getPlugin('filament-ai-assistant');
     }
 
     public function getId(): string
     {
-        return 'filament-assistant';
+        return 'filament-ai-assistant';
     }
 
     /** @param  class-string<Engine>  $engine  the AI that answers: what understands the messages; the tools and the chat stay the same */
@@ -51,6 +72,105 @@ class AssistantPlugin implements Plugin
     public function getEngine(): Engine
     {
         return app($this->engine);
+    }
+
+    /** @param  class-string<PanelAgent>  $agent  to change what has no setting here */
+    public function agent(string $agent): static
+    {
+        $this->agent = $agent;
+
+        return $this;
+    }
+
+    /** @return class-string<PanelAgent> */
+    public function getAgent(): string
+    {
+        return $this->agent;
+    }
+
+    /**
+     * A provider of config/ai.php, by default the one set there. Several are tried in order: ['gemini' => 'a-model', 'openai' => null].
+     *
+     * @param  Lab|array<array-key, mixed>|string|Closure|null  $provider
+     */
+    public function provider(Lab|array|string|Closure|null $provider, string|Closure|null $model = null): static
+    {
+        $this->provider = $provider;
+        $this->model = $model;
+
+        return $this;
+    }
+
+    /** @return array<array-key, mixed>|string|null */
+    public function getProvider(): array|string|null
+    {
+        $provider = $this->evaluate($this->provider);
+
+        return $provider instanceof Lab ? $provider->value : $provider;
+    }
+
+    public function getModel(): ?string
+    {
+        return $this->evaluate($this->model);
+    }
+
+    /** What your application is and how the assistant should work in it, added to the general instructions. */
+    public function instructions(string|Closure|null $instructions): static
+    {
+        $this->instructions = $instructions;
+
+        return $this;
+    }
+
+    public function getInstructions(): ?string
+    {
+        return $this->evaluate($this->instructions);
+    }
+
+    /**
+     * Your own tools: classes or objects of laravel/ai or laravel/mcp. A closure is asked for every answer, with the user signed in.
+     *
+     * @param  array<int, object|class-string>|Closure  $tools
+     */
+    public function tools(array|Closure $tools): static
+    {
+        $this->tools[] = $tools;
+
+        return $this;
+    }
+
+    /** @return list<object> */
+    public function getTools(): array
+    {
+        return collect($this->tools)->flatMap(fn (array|Closure $tools): array => [...$this->evaluate($tools)])
+            ->map(fn (object|string $tool): object => is_string($tool) ? app($tool) : $tool)->values()->all();
+    }
+
+    /** @param  Closure(?OpenPage $page): ?array<int, array{icon: string, title: string, hint: string}>  $suggestions  null for the ones that come with the plugin */
+    public function suggestions(Closure $suggestions): static
+    {
+        $this->suggestions = $suggestions;
+
+        return $this;
+    }
+
+    /** @return list<array{icon: string, title: string, hint: string}>|null */
+    public function getSuggestions(?OpenPage $page): ?array
+    {
+        return $this->suggestions === null ? null : ($this->suggestions)($page);
+    }
+
+    /** Messages of one user in a minute. */
+    public function rateLimit(int $perMinute): static
+    {
+        $this->rateLimit = $perMinute;
+
+        return $this;
+    }
+
+    public function getRateLimit(): int
+    {
+        return $this->rateLimit;
     }
 
     /** @param  class-string<Component>  $component  opened by the gear at the top of the chat */
@@ -82,13 +202,14 @@ class AssistantPlugin implements Plugin
     {
         $panel->renderHook(
             PanelsRenderHook::GLOBAL_SEARCH_AFTER,
-            fn (): string => $this->isVisible() ? view('filament-assistant::button')->render() : '',
+            fn (): string => $this->isVisible() ? view('filament-ai-assistant::button')->render() : '',
         );
 
         $panel->renderHook(
             PanelsRenderHook::BODY_END,
             fn (): string => $this->isVisible()
-                ? Blade::render("@persist('filament-assistant') @livewire('filament-assistant-panel') @endpersist")
+                // Another tenant is another chat, on a page of its own.
+                ? Blade::render('@persist($name) @livewire(\'filament-ai-assistant-panel\') @endpersist', ['name' => implode('-', array_filter(['filament-ai-assistant', Filament::getTenant()?->getKey()]))])
                 : '',
         );
     }
