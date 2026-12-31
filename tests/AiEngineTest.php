@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Exceptions\InvalidApiKeyException;
+use Laravel\Ai\Messages\AssistantMessage;
+use Laravel\Ai\Messages\ToolResultMessage;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Livewire\Livewire;
@@ -16,10 +18,12 @@ use Slimani\AiAssistant\Engines\AiEngine;
 use Slimani\AiAssistant\Jobs\AnswerMessage;
 use Slimani\AiAssistant\Livewire\AssistantPanel;
 use Slimani\AiAssistant\PageTools;
+use Slimani\AiAssistant\Support\PageSession;
 use Slimani\AiAssistant\Tests\Fixtures\Models\Team;
 use Slimani\AiAssistant\Tests\Fixtures\Models\Ticket;
 use Slimani\AiAssistant\Tests\Fixtures\Models\User;
 use Slimani\AiAssistant\Tests\Fixtures\Resources\Tickets\Pages\CreateTicket;
+use Slimani\AiAssistant\Tests\Fixtures\Resources\Tickets\Pages\EditTicket;
 use Slimani\AiAssistant\Tests\Fixtures\Resources\Tickets\Pages\ListTickets;
 use Slimani\AiAssistant\Tests\Fixtures\Resources\Tickets\TicketResource;
 use Slimani\AiAssistant\Tests\Fixtures\Tools\CountTickets;
@@ -51,6 +55,40 @@ it('tells the model about the app and the open page', function () {
     expect((new PanelAgent)->instructions())->toContain('This is a help desk.')->toContain('Call bank')->toContain('look_up');
     app()->forgetInstance(PageTools::class);
     expect((new PanelAgent)->instructions())->not->toContain('open_page')->and((new PanelAgent)->tools())->toHaveCount(2);
+});
+
+it('keeps what was done on another page out of a chat that goes on', function () {
+    PanelAgent::fake([
+        new ToolCall('c1', 'fill_form', ['fields' => [['field' => 'title', 'value' => 'First text']]]), new ToolCall('c2', 'CountTickets', []), 'Filled.',
+        new ToolCall('c3', 'suggest_texts', ['texts' => [['field' => 'title', 'text' => 'Second, better']]]), 'Proposed.', 'Shorter.',
+    ]);
+    $ticket = Ticket::query()->create(['title' => 'Second']);
+    $other = Ticket::query()->create(['title' => 'Third']);
+    $open = fn (Ticket $ticket): array => [json_encode(Livewire::test(EditTicket::class, ['record' => $ticket->id])->snapshot), [], TicketResource::getUrl('edit', ['record' => $ticket])];
+    $panel = Livewire::test(AssistantPanel::class)
+        ->call('ask', 'write it', json_encode(Livewire::test(CreateTicket::class)->snapshot), [], TicketResource::getUrl('create'))->call('poll')
+        ->call('ask', 'correct it', ...$open($ticket))->call('poll')->assertSee('Proposed.');
+
+    $history = function (Ticket $ticket) use ($panel, $open): array {
+        app()->instance(PageTools::class, new PageTools(PageSession::start('1', ...$open($ticket))));
+        $id = Cache::get(AiEngine::memory('admin.'.$this->user->id, $panel->get('current')));
+
+        return collect((new PanelAgent)->continue($id, $this->user)->messages())->all();
+    };
+
+    // On the same page a proposal can still be talked about; the tools of the app always stay.
+    $same = $history($ticket);
+    expect(json_encode($same))->toContain('Second, better')->toContain('CountTickets')->toContain('Filled.')->not->toContain('First text')
+        ->and(end($same)->content)->toContain('The open page is now');
+    expect(json_encode($history($other)))->toContain('CountTickets')->toContain('Proposed.')->not->toContain('Second, better')->not->toContain('First text');
+
+    // Every call that is left has its result.
+    $ids = fn (string $class, string $list): array => collect($same)->whereInstanceOf($class)->flatMap(fn ($message) => $message->{$list}->pluck('id'))->sort()->values()->all();
+    expect($ids(AssistantMessage::class, 'toolCalls'))->toBe($ids(ToolResultMessage::class, 'toolResults'))->toHaveCount(2);
+});
+
+it('is translated when the panel used the language before', function () {
+    expect(__('Proofread this form', [], 'ar'))->not->toBe('Proofread this form');
 });
 
 it('asks before a tool that needs a yes, and acts once', function (bool $yes) {

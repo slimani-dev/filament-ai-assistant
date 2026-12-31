@@ -59,6 +59,14 @@ class PageTools
         return $this->describe($page, min(100, max(1, $rows)), max(0, $skip), withParts: blank($part), text: self::WHOLE);
     }
 
+    /** Which page is open, down to the record in a slide-over: to tell an earlier page from this one. */
+    public function address(): ?string
+    {
+        $window = $this->page?->window();
+
+        return $this->page === null ? null : implode('#', array_filter([$this->page->path(), $window?->getName(), $window?->getRecord()?->getKey()], filled(...)));
+    }
+
     /** The open page in short, for the assistant to know from the start. @return array<string, mixed>|null */
     public function overview(): ?array
     {

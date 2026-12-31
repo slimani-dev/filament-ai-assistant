@@ -14,12 +14,13 @@ class AssistantServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/filament-ai-assistant.php', 'filament-ai-assistant');
+        // Not in boot(): a panel that translates a label before that has already loaded the language, without these texts.
+        $this->loadJsonTranslationsFrom(__DIR__.'/../lang');
     }
 
     public function boot(): void
     {
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'filament-ai-assistant');
-        $this->loadJsonTranslationsFrom(__DIR__.'/../lang');
         Livewire::component('filament-ai-assistant-panel', AssistantPanel::class);
         FilamentAsset::register([
             Css::make('assistant', __DIR__.'/../resources/css/assistant.css'),

@@ -20,7 +20,10 @@ abstract class PageTool implements Tool
 
     public function handle(Request $request): string
     {
-        return (string) json_encode($this->use($request), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $result = $this->use($request);
+
+        // The chat goes on while the user opens other pages: PanelAgent::messages() needs to know which one this was.
+        return (string) json_encode($result + ['on_page' => $this->page->address()], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     /** @return array<string, mixed> what the model gets to read */

@@ -2,6 +2,12 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- A chat that goes on with another record open no longer proposes the texts of the record before: what the page tools did on other pages is left out of what the model gets, and the open page is named again.
+- The French and Arabic texts also load when the app translates something before the package boots.
+
 ## v0.5.1 - 2026-12-31
 
 ### Changed

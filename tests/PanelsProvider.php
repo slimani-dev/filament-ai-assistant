@@ -16,6 +16,8 @@ class PanelsProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // As an app does that translates a label of its panel before the packages boot.
+        $this->app->booting(fn (): string => __('Dashboard', [], 'ar'));
         Filament::registerPanel(fn (): Panel => $this->panel('admin')->default());
         Filament::registerPanel(fn (): Panel => $this->panel('teams')->tenant(Team::class));
     }

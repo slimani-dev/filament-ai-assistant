@@ -2,6 +2,7 @@
 
 namespace Slimani\AiAssistant\Ai;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Ai\Attributes\MaxSteps;
@@ -10,8 +11,13 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Messages\AssistantMessage;
+use Laravel\Ai\Messages\Message;
+use Laravel\Ai\Messages\ToolResultMessage;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Promptable;
+use Laravel\Ai\Responses\Data\ToolCall;
+use Laravel\Ai\Responses\Data\ToolResult;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Support\Attachments;
@@ -108,16 +114,74 @@ class PanelAgent implements Agent, Conversational, HasTools
         ];
     }
 
-    /** Without the files that were cleaned up since. */
+    /** Without the files that were cleaned up since, and without what was done on other pages. */
     public function messages(): iterable
     {
-        foreach ($this->rememberedMessages() as $message) {
+        $messages = collect($this->rememberedMessages())->each(function (Message $message): void {
             if ($message instanceof UserMessage) {
                 $message->attachments = $message->attachments->filter(fn (mixed $file): bool => ! $file instanceof File || Attachments::exists($file))->values();
             }
+        });
 
-            yield $message;
+        return $this->withoutOtherPages($messages->values());
+    }
+
+    /**
+     * A chat goes on while the user opens other records, and a model asked to correct this one would propose
+     * the text it wrote into the one before. What was filled in goes too: the form shows it, as it is now.
+     *
+     * @param  Collection<int, Message>  $messages
+     * @return list<Message>
+     */
+    protected function withoutOtherPages(Collection $messages): array
+    {
+        $results = $messages->whereInstanceOf(ToolResultMessage::class)->flatMap(fn (ToolResultMessage $message): Collection => $message->toolResults);
+        $calls = $messages->whereInstanceOf(AssistantMessage::class)->flatMap(fn (AssistantMessage $message): Collection => $message->toolCalls);
+
+        // It waits for a yes, and goes on from exactly there.
+        if ($calls->pluck('id')->diff($results->pluck('id'))->isNotEmpty()) {
+            return $messages->all();
         }
+
+        $page = app()->bound(PageTools::class) ? app(PageTools::class) : null;
+        $address = $page?->address();
+        $names = array_map(fn (string $tool): string => Str::snake(class_basename($tool)), static::PAGE_TOOLS);
+        $old = $results->filter(fn (ToolResult $result): bool => in_array($result->name, $names, true)
+            && ($address === null || in_array($result->name, ['fill_form', 'open_page'], true) || (json_decode($result->text(), true)['on_page'] ?? null) !== $address))->pluck('id')->all();
+
+        if ($old === []) {
+            return $messages->all();
+        }
+
+        $history = $messages->map(function (Message $message) use ($old): ?Message {
+            if ($message instanceof ToolResultMessage) {
+                $kept = $message->toolResults->reject(fn (ToolResult $result): bool => in_array($result->id, $old, true))->values();
+
+                return $kept->isEmpty() ? null : new ToolResultMessage($kept);
+            }
+
+            if (! $message instanceof AssistantMessage) {
+                return $message;
+            }
+
+            $kept = $message->toolCalls->reject(fn (ToolCall $call): bool => in_array($call->id, $old, true))->values();
+
+            return match (true) {
+                $kept->count() === $message->toolCalls->count() => $message,
+                $kept->isEmpty() && blank($message->content) => null,
+                // Without the raw blocks of the provider: they still name the calls that are gone.
+                default => new AssistantMessage((string) $message->content, $kept),
+            };
+        })->filter()->values()->all();
+
+        $title = rescue(fn (): ?string => $page?->overview()['title'] ?? null);
+
+        // A rule in the instructions is not enough for small models: they follow the end of the chat.
+        return $title === null ? $history : [
+            ...$history,
+            new UserMessage('Look again at the page I have open now. What we said before may be about other pages.'),
+            new AssistantMessage('I looked. The open page is now “'.Str::limit($title, 200).'”. For your next message I use what is on it now, not texts from earlier in this chat, and I call the tools again for anything to do on it.'),
+        ];
     }
 
     protected function maxConversationMessages(): int
