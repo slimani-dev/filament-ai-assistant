@@ -2,6 +2,13 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.5.1 - 2026-12-31
+
+### Changed
+- Releases are immutable from this one on: a published version cannot be moved.
+- The Composer archive no longer has the documentation and development files. The documentation is on GitHub.
+- GitHub Actions are pinned to commits, and Dependabot watches them and the Composer packages.
+
 ## v0.5.0 - 2026-12-31
 
 First public release. Before, this was an internal package named `slimani/filament-assistant`.
