@@ -2,7 +2,7 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
-## Unreleased
+## v0.5.2 - 2026-12-31
 
 ### Fixed
 - A chat that goes on with another record open no longer proposes the texts of the record before: what the page tools did on other pages is left out of what the model gets, and the open page is named again.
