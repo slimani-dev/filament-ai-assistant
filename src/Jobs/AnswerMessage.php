@@ -3,8 +3,6 @@
 namespace Slimani\AiAssistant\Jobs;
 
 use Filament\Facades\Filament;
-use Filament\Models\Contracts\FilamentUser;
-use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -12,7 +10,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Laravel\Ai\Approvals\Decision;
 use Laravel\Ai\Exceptions\InsufficientCreditsException;
@@ -25,9 +22,11 @@ use Laravel\Ai\Responses\Data\UrlCitation;
 use RuntimeException;
 use Slimani\AiAssistant\Ai\Middleware\UseModels;
 use Slimani\AiAssistant\AssistantPlugin;
+use Slimani\AiAssistant\Chats\Chats;
 use Slimani\AiAssistant\Engines\AiEngine;
 use Slimani\AiAssistant\Exceptions\AnswerCutShort;
 use Slimani\AiAssistant\PageTools;
+use Slimani\AiAssistant\Support\ActingUser;
 use Slimani\AiAssistant\Support\Answer;
 use Slimani\AiAssistant\Support\Attachments;
 use Slimani\AiAssistant\Support\PageSession;
@@ -94,11 +93,11 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
             return;
         }
 
-        $this->asUser(function () use ($answer): void {
+        ActingUser::run($this->panel, $this->user, $this->tenant, $this->locale, function () use ($answer): void {
             $session = PageSession::find($this->token);
             // After a yes this is a new job, for the same message.
             $this->approved === null ? $answer->update(['files' => $this->files]) : $this->files = $answer->get('files') ?? [];
-            $session === null || app()->instance(PageTools::class, new PageTools($session, files: Attachments::stored($this->files)));
+            $session === null || app()->instance(PageTools::class, new PageTools($session, files: Attachments::stored($this->files), away: $answer->get('chat') !== null));
 
             // After a yes the message is the one it was asked for.
             $this->approved === null ? $answer->update(['message' => $this->message]) : $this->message = (string) $answer->get('message');
@@ -118,6 +117,8 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
                 app()->forgetInstance(Web::class);
                 UseModels::missedWeb();
             }
+
+            Chats::deliver($answer);
         });
     }
 
@@ -125,7 +126,8 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
     {
         $locale = app()->getLocale();
         app()->setLocale($this->locale);
-        Answer::find($this->token, $this->owner)?->update(['status' => Answer::DONE, 'text' => match (true) {
+        $answer = Answer::find($this->token, $this->owner);
+        $answer?->update(['status' => Answer::DONE, 'text' => match (true) {
             Refusal::find($exception, InvalidApiKeyException::class) !== null => __('The AI is not connected: its key is missing or was refused.'),
             Refusal::find($exception, InsufficientCreditsException::class) !== null => __('The AI account has no credit left.'),
             // After a yes the action may already have run.
@@ -134,6 +136,7 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
                 : __('The AI service has no room right now. Wait a minute and ask again.'),
             default => __('Something went wrong and I could not finish. Check what was saved before asking again.'),
         }]);
+        $answer === null || Chats::deliver($answer);
         app()->setLocale($locale);
     }
 
@@ -200,45 +203,5 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
                 // Found before a yes, then after it.
                 ->concat($answer->get('sources') ?? [])->concat($web?->sources() ?? [])->unique('url')->values()->all(),
         ];
-    }
-
-    /** A queue worker knows nobody: sign the user in for this answer only, and check again that they may be here. */
-    private function asUser(callable $work): void
-    {
-        $panel = Filament::getPanel($this->panel);
-        $guard = $panel->auth();
-        $before = [
-            'panel' => Filament::getCurrentPanel(), 'tenant' => Filament::getTenant(), 'locale' => app()->getLocale(),
-            'guard' => Auth::getDefaultDriver(), 'user' => $guard->hasUser() ? $guard->user() : null,
-        ];
-
-        try {
-            Filament::setCurrentPanel($panel);
-            Auth::shouldUse($panel->getAuthGuard());
-            $guard->setUser($this->user);
-            app()->setLocale($this->locale);
-            $this->enter($panel);
-            $work();
-        } finally {
-            $before['user'] === null ? $guard->forgetUser() : $guard->setUser($before['user']);
-            Auth::shouldUse($before['guard']);
-            Filament::setTenant($before['tenant'], isQuiet: true);
-            Filament::setCurrentPanel($before['panel']);
-            app()->setLocale($before['locale']);
-        }
-    }
-
-    private function enter(Panel $panel): void
-    {
-        abort_if($this->user instanceof FilamentUser && ! $this->user->canAccessPanel($panel), 403);
-
-        if (! $panel->hasTenancy()) {
-            return;
-        }
-
-        abort_unless($this->tenant !== null && $this->user instanceof HasTenants && $this->user->canAccessTenant($this->tenant), 403);
-        Filament::setTenant($this->tenant);
-        // Filament limits the queries to the tenant when a panel boots, which only a web request does.
-        $panel->bootTenancy();
     }
 }

@@ -11,6 +11,7 @@ use Illuminate\Support\Str;
 use Laravel\Ai\Models\Conversation;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\Jobs\AnswerMessage;
+use Slimani\AiAssistant\Models\AssistantChat;
 use Slimani\AiAssistant\Reply;
 use Slimani\AiAssistant\Support\Answer;
 use Slimani\AiAssistant\Support\Attachments;
@@ -25,22 +26,10 @@ class AiEngine implements Deferred, Engine, Limited
 
     public function reply(string $message, Closure $keepPage, array $files = [], string $conversation = ''): Reply
     {
-        if (Filament::hasTenancy() && Filament::getTenant() === null) {
-            return Reply::make(__('Open one of your workspaces first.'));
-        }
+        $refused = self::refuse();
 
-        if (AssistantPlugin::get()->getModels() === []) {
-            return Reply::make(__('The AI is not connected: its key is missing or was refused.'));
-        }
-
-        foreach (self::limiters() as $key => [$limit]) {
-            if (RateLimiter::tooManyAttempts($key, $limit)) {
-                return Reply::make(__('You have used all your messages. You can write again :time.', ['time' => now()->addSeconds(RateLimiter::availableIn($key))->diffForHumans()]));
-            }
-        }
-
-        foreach (self::limiters() as $key => [, $seconds]) {
-            RateLimiter::hit($key, $seconds);
+        if ($refused !== null) {
+            return Reply::make($refused);
         }
 
         $answer = Answer::start(self::owner(), $conversation);
@@ -48,6 +37,51 @@ class AiEngine implements Deferred, Engine, Limited
         AnswerMessage::start($answer, self::owner(), $message, Attachments::store($files));
 
         return Reply::pending($answer->token);
+    }
+
+    /**
+     * A message from outside the panel, as the user who is signed in. The answer goes back there.
+     *
+     * @param  list<array{path: string, name: string, mime: string}>  $files
+     * @return ?string why it is not answered
+     */
+    public function askFrom(AssistantChat $chat, string $message, array $files = []): ?string
+    {
+        $refused = self::refuse();
+
+        if ($refused === null) {
+            $answer = Answer::start(self::owner(), $chat->conversation);
+            $answer->update(['chat' => $chat->id]);
+            // No page is open; other pages can be looked up.
+            PageSession::start($answer->token, null);
+            AnswerMessage::start($answer, self::owner(), $message, $files);
+        }
+
+        return $refused;
+    }
+
+    /** Counts the message, or says why it cannot be answered. */
+    private static function refuse(): ?string
+    {
+        if (Filament::hasTenancy() && Filament::getTenant() === null) {
+            return __('Open one of your workspaces first.');
+        }
+
+        if (AssistantPlugin::get()->getModels() === []) {
+            return __('The AI is not connected: its key is missing or was refused.');
+        }
+
+        foreach (self::limiters() as $key => [$limit]) {
+            if (RateLimiter::tooManyAttempts($key, $limit)) {
+                return __('You have used all your messages. You can write again :time.', ['time' => now()->addSeconds(RateLimiter::availableIn($key))->diffForHumans()]);
+            }
+        }
+
+        foreach (self::limiters() as $key => [, $seconds]) {
+            RateLimiter::hit($key, $seconds);
+        }
+
+        return null;
     }
 
     public function check(string $token): ?Reply
@@ -153,7 +187,7 @@ class AiEngine implements Deferred, Engine, Limited
     }
 
     /** Who is asking, and where: nobody else gets the answer. */
-    private static function owner(): string
+    public static function owner(): string
     {
         return implode('.', array_filter([Filament::getCurrentOrDefaultPanel()->getId(), Filament::auth()->id(), Filament::getTenant()?->getKey()], filled(...)));
     }
@@ -165,7 +199,7 @@ class AiEngine implements Deferred, Engine, Limited
     }
 
     /** @param  list<array{tool: string, arguments: array<string, mixed>, reason: ?string}>  $approvals */
-    private static function describe(array $approvals): string
+    public static function describe(array $approvals): string
     {
         return collect($approvals)->map(function (array $approval): string {
             $lines = collect(Arr::dot($approval['arguments']))

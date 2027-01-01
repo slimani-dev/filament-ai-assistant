@@ -2,6 +2,7 @@
 
 namespace Slimani\AiAssistant\Livewire;
 
+use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\Hidden;
@@ -11,6 +12,9 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\Utilities\Get;
@@ -20,11 +24,18 @@ use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Slimani\AiAssistant\AssistantPlugin;
+use Slimani\AiAssistant\Chats\Chats;
+use Slimani\AiAssistant\Chats\Telegram;
+use Slimani\AiAssistant\Models\AssistantChat;
+use Slimani\AiAssistant\Models\AssistantSettings;
+use Slimani\AiAssistant\SettingsPart;
 use Slimani\AiAssistant\Support\Settings;
 use Symfony\Component\Yaml\Yaml;
 use Throwable;
@@ -43,9 +54,13 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
     /** @var array<string, mixed> */
     public array $data = [];
 
+    /** Connects the Telegram account of whoever opens it, once. */
+    #[Locked]
+    public ?string $invitation = null;
+
     public function boot(): void
     {
-        abort_unless(AssistantPlugin::get()->isVisible() && ($this->manages() || $this->personal()), 403);
+        abort_unless(AssistantPlugin::get()->isVisible() && ($this->manages() || $this->personal() || AssistantPlugin::get()->offersTelegram()), 403);
     }
 
     public function mount(): void
@@ -63,9 +78,10 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         return AssistantPlugin::get()->managesSettings();
     }
 
-    private function personal(): bool
+    /** They may have something of their own, or this. */
+    private function personal(?SettingsPart $part = null): bool
     {
-        return AssistantPlugin::get()->hasPersonalSettings();
+        return $part === null ? AssistantPlugin::get()->hasPersonalSettings() : AssistantPlugin::get()->allowsPersonal($part);
     }
 
     private function load(): void
@@ -75,21 +91,33 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         $mine = $this->personal() ? $settings->personal() : [];
         $models = fn (array $rows): array => array_map(fn (array $row): array => [...Arr::only($row, ['id', 'provider', 'model', 'url']), 'key' => null, 'has_key' => filled($row['key'] ?? null)], $rows);
 
+        $servers = fn (array $rows): array => array_map(fn (array $server): array => [...Arr::only($server, ['id', 'name', 'url', 'ask', 'enabled']), 'token' => null, 'has_token' => filled($server['token']), 'tools' => array_column($server['tools'], 'name')], $rows);
+        $telegram = fn (array $settings): array => ['on' => $settings['telegram']['on'] ?? false, 'token' => null, 'has_token' => filled($settings['telegram']['token'] ?? null)];
+
         $this->form->fill([
             'shared' => [
+                'telegram' => $telegram($shared),
                 'models' => $models($shared['models'] ?? []),
-                'servers' => array_map(fn (array $server): array => [...Arr::only($server, ['id', 'name', 'url', 'ask', 'enabled']), 'token' => null, 'has_token' => filled($server['token']), 'tools' => array_column($server['tools'], 'name')], $shared['servers'] ?? []),
+                'servers' => $servers($shared['servers'] ?? []),
                 'skills' => $shared['skills'] ?? [],
                 'tavily_key' => null, 'has_tavily' => filled($shared['tavily_key'] ?? null),
                 'instructions' => $shared['instructions'] ?? null,
             ],
-            'mine' => ['models' => $models($mine['models'] ?? []), 'instructions' => $mine['instructions'] ?? null],
+            'mine' => [
+                'models' => $models($mine['models'] ?? []), 'instructions' => $mine['instructions'] ?? null, 'skills' => $mine['skills'] ?? [], 'servers' => $servers($mine['servers'] ?? []),
+                'tavily_key' => null, 'has_tavily' => filled($mine['tavily_key'] ?? null), 'telegram' => $telegram($mine),
+            ],
         ]);
     }
 
     public function form(Schema $schema): Schema
     {
         $manages = fn (): bool => $this->manages();
+        $own = fn (SettingsPart $part): bool => $this->personal($part) && match ($part) {
+            SettingsPart::Web => AssistantPlugin::get()->usesTavily(),
+            SettingsPart::Mcp => Settings::supportsServers(),
+            default => true,
+        };
 
         return $schema->statePath('data')->components([
             Tabs::make()->contained(false)->tabs([
@@ -97,22 +125,156 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                     $this->modelsField('shared')->helperText(__('The first one answers. The next takes over when it is at its limit or down, then the ones of the application.')),
                 ]),
                 Tab::make(__('Web'))->visible(fn (): bool => $this->manages() && AssistantPlugin::get()->usesTavily())->schema([
-                    Hidden::make('shared.has_tavily'),
-                    TextInput::make('shared.tavily_key')->label(__('Tavily key'))->password()->autocomplete('new-password')->maxLength(200)
-                        ->placeholder(fn (Get $get): ?string => $get('shared.has_tavily') ? __('Saved. Type here to replace it') : null)
-                        ->helperText(__('For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.')),
+                    ...$this->tavilyFields('shared', __('For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.')),
                 ]),
-                Tab::make('MCP')->visible(fn (): bool => $this->manages() && Settings::supportsServers())->schema([$this->serversField()]),
-                Tab::make(__('Skills'))->visible($manages)->schema([$this->skillsField()]),
+                Tab::make('MCP')->visible(fn (): bool => $this->manages() && Settings::supportsServers())->schema([$this->serversField('shared')]),
+                Tab::make(__('Skills'))->visible($manages)->schema([$this->skillsField('shared')]),
                 Tab::make(__('Instructions'))->visible($manages)->schema([
                     $this->instructionsField('shared')->helperText(__('Added to every message of everyone.')),
                 ]),
-                Tab::make(__('Mine'))->visible(fn (): bool => $this->personal())->schema([
-                    $this->modelsField('mine')->helperText(__('Your own keys, used first and only for you.')),
-                    $this->instructionsField('mine')->helperText(__('Added to your messages only.')),
+                Tab::make(__('Mine'))->visible(fn (): bool => $own(SettingsPart::Models) || $own(SettingsPart::Instructions) || $own(SettingsPart::Skills) || $own(SettingsPart::Web) || $own(SettingsPart::Mcp))->schema([
+                    $this->modelsField('mine')->helperText(__('Your own keys, used first and only for you.'))->visible(fn (): bool => $own(SettingsPart::Models)),
+                    $this->instructionsField('mine')->helperText(__('Added to your messages only.'))->visible(fn (): bool => $own(SettingsPart::Instructions)),
+                    $this->skillsField('mine')->helperText(__('For you only, beside those for everyone.'))->visible(fn (): bool => $own(SettingsPart::Skills)),
+                    Group::make($this->tavilyFields('mine', __('Used for your searches instead of the one for everyone.')))->visible(fn (): bool => $own(SettingsPart::Web)),
+                    $this->serversField('mine')->visible(fn (): bool => $own(SettingsPart::Mcp)),
                 ]),
+                Tab::make('Telegram')->visible(fn (): bool => AssistantPlugin::get()->usesTelegram() && ($this->manages() || AssistantPlugin::get()->offersTelegram()))->schema($this->telegramFields()),
             ]),
         ]);
+    }
+
+    /** @return array<int, mixed> */
+    private function tavilyFields(string $for, string $help): array
+    {
+        return [
+            Hidden::make("{$for}.has_tavily"),
+            TextInput::make("{$for}.tavily_key")->label(__('Tavily key'))->password()->autocomplete('new-password')->maxLength(200)
+                ->placeholder(fn (Get $get): ?string => $get("{$for}.has_tavily") ? __('Saved. Type here to replace it') : null)
+                ->helperText($help)
+                ->hintAction(Action::make('removeKey')->label(__('Remove'))->color('danger')->visible(fn (Get $get): bool => (bool) $get("{$for}.has_tavily"))
+                    ->action(fn (Set $set) => $set("{$for}.has_tavily", false))),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $typed
+     * @param  array<string, mixed>  $saved
+     */
+    private function tavilyKey(array $typed, array $saved): ?string
+    {
+        // The tab may not be there: then nothing was removed.
+        return trim((string) ($typed['tavily_key'] ?? '')) ?: (($typed['has_tavily'] ?? true) ? ($saved['tavily_key'] ?? null) : null);
+    }
+
+    /** @return array<int, mixed> */
+    private function telegramFields(): array
+    {
+        $plugin = AssistantPlugin::get();
+        $bot = fn (string $for): array => [
+            Hidden::make("{$for}.telegram.has_token"),
+            Toggle::make("{$for}.telegram.on")->label(__('On'))->live(),
+            TextInput::make("{$for}.telegram.token")->label(__('Token of the bot'))->password()->autocomplete('new-password')->maxLength(200)->regex('/^\d+:[\w-]{20,}$/')
+                ->visible(fn (Get $get): bool => (bool) $get("{$for}.telegram.on"))
+                ->required(fn (Get $get): bool => $get("{$for}.telegram.on") && ! $get("{$for}.telegram.has_token"))
+                ->placeholder(fn (Get $get): ?string => $get("{$for}.telegram.has_token") ? __('Saved. Type here to replace it') : null)
+                ->helperText(__('@BotFather gives it. One bot works for one site only. Kept encrypted and never shown again.')),
+        ];
+
+        return [
+            Section::make(__('My account'))->compact()->visible(fn (): bool => $plugin->allowsTelegram() && Chats::bot() !== null)
+                ->description(fn (): string => ($chat = $this->chat()) === null
+                    ? __('Talk to the assistant from Telegram, with text, voice notes, pictures and files. It can do there what you may do here.')
+                    : __('Connected to :name. What you ask and the answers pass through Telegram.', ['name' => $chat->name]))
+                ->schema([Actions::make([
+                    Action::make('connectTelegram')->label(__('Connect my Telegram'))->visible(fn (): bool => $this->invitation === null && $this->chat() === null)
+                        ->action(function (): void {
+                            abort_unless(AssistantPlugin::get()->allowsTelegram() && ($bot = Chats::bot()) !== null, 403);
+                            $this->invitation = Chats::invitation($bot);
+                        }),
+                    Action::make('openTelegram')->label(__('Open Telegram and press Start'))->visible(fn (): bool => $this->invitation !== null && $this->chat() === null)
+                        ->url(fn (): ?string => $this->invitation, shouldOpenInNewTab: true)->tooltip(__('Works once, for 10 minutes. Do not share it.')),
+                    Action::make('disconnectTelegram')->label(__('Disconnect'))->color('danger')->requiresConfirmation()->visible(fn (): bool => $this->chat() !== null)
+                        ->action(function (): void {
+                            $this->chat()?->delete();
+                            $this->invitation = null;
+                        }),
+                ])]),
+            Section::make(__('Bot for everyone'))->compact()->visible(fn (): bool => $this->manages())
+                ->description(fn (): string => $this->telegramProblem() ?? __('Everyone who may use the assistant connects their own account to it.'))->schema($bot('shared')),
+            Section::make(__('My own bot'))->compact()->collapsed(fn (): bool => ! ($this->data['mine']['telegram']['on'] ?? false))->visible(fn (): bool => $this->personal(SettingsPart::Telegram) && $plugin->allowsTelegram())
+                ->description(__('Only for you, instead of the one for everyone.'))->schema($bot('mine')),
+        ];
+    }
+
+    private function chat(): ?AssistantChat
+    {
+        $bot = Chats::bot();
+
+        return $bot === null ? null : Chats::mine($bot);
+    }
+
+    /** What is wrong with the bot for everyone, asked once a minute. */
+    private function telegramProblem(): ?string
+    {
+        $settings = app(Settings::class)->sharedRecord();
+        $telegram = $settings === null ? null : Chats::telegram($settings);
+
+        return $telegram === null ? null : (Cache::remember("filament-ai-assistant.telegram.{$settings->id}.problem", 60, fn (): string => rescue(fn (): string => (string) $telegram->problem(Chats::webhook($settings)), fn (Throwable $exception): string => $exception->getMessage(), false)) ?: null);
+    }
+
+    /**
+     * @param  array<string, mixed>  $typed
+     * @param  array<string, mixed>  $saved
+     * @return array<string, mixed>
+     */
+    private function telegram(string $for, array $typed, array $saved): array
+    {
+        $token = trim((string) ($typed['token'] ?? '')) ?: ($saved['token'] ?? null);
+        $on = (bool) ($typed['on'] ?? false) && filled($token);
+
+        if ($on && $token !== ($saved['token'] ?? null)) {
+            try {
+                $username = (new Telegram($token))->username();
+            } catch (Throwable $exception) {
+                throw ValidationException::withMessages(["data.{$for}.telegram.token" => $exception->getMessage()]);
+            }
+        }
+
+        return ['on' => $on, 'token' => $token, 'username' => $username ?? $saved['username'] ?? null, 'secret' => $saved['secret'] ?? Str::random(48)];
+    }
+
+    /**
+     * After saving: the address at Telegram has the number of the record.
+     *
+     * @param  array<string, mixed>  $before
+     */
+    private function switchTelegram(?AssistantSettings $settings, array $before): void
+    {
+        $now = $settings->data['telegram'] ?? [];
+
+        if ($settings === null || ! ($now['on'] ?? false) && ! ($before['on'] ?? false)) {
+            return;
+        }
+
+        Cache::forget("filament-ai-assistant.telegram.{$settings->id}.problem");
+        $address = Chats::webhook($settings);
+
+        if (($before['on'] ?? false) && (! $now['on'] || $before['token'] !== $now['token'])) {
+            rescue(fn () => (new Telegram($before['token']))->disconnect($address), report: false);
+        }
+
+        if (! $now['on']) {
+            return;
+        }
+
+        try {
+            (new Telegram($now['token']))->connect($address, $now['secret']);
+        } catch (Throwable $exception) {
+            $settings->update(['data' => [...$settings->data, 'telegram' => [...$now, 'on' => false]]]);
+            app()->forgetInstance(Settings::class);
+            Notification::make()->danger()->persistent()->title(__('The bot was not connected'))->body(e($exception->getMessage()))->send();
+        }
     }
 
     private function instructionsField(string $for): Textarea
@@ -158,15 +320,15 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         return $for === 'mine' ? $names : [...$names, 'openai-compatible' => __('Other, OpenAI compatible')];
     }
 
-    private function serversField(): Repeater
+    private function serversField(string $for): Repeater
     {
-        return Repeater::make('shared.servers')->hiddenLabel()->addActionLabel(__('Add a server'))->defaultItems(0)->maxItems(15)->reorderable(false)->collapsible()
+        return Repeater::make("{$for}.servers")->label(__('MCP servers'))->hiddenLabel($for === 'shared')->addActionLabel(__('Add a server'))->defaultItems(0)->maxItems(15)->reorderable(false)->collapsible()
             ->collapsed(fn (): bool => true)
             ->itemLabel(fn (array $state): string => ($state['name'] ?? null) ?: __('New server'))
             ->schema([
                 Hidden::make('id'), Hidden::make('has_token'), Hidden::make('tools'),
                 TextInput::make('name')->label(__('Name'))->required()->maxLength(40)->distinct()->live(onBlur: true)->placeholder('Notion'),
-                TextInput::make('url')->label(__('Address'))->required()->url()->startsWith(['https://', 'http://'])->maxLength(500)->placeholder('https://…/mcp')
+                TextInput::make('url')->label(__('Address'))->required()->url()->startsWith($for === 'mine' ? ['https://'] : ['https://', 'http://'])->maxLength(500)->placeholder('https://…/mcp')
                     ->helperText(__('Only add servers you trust: they receive what the assistant sends them.')),
                 TextInput::make('token')->label(__('Token'))->password()->autocomplete('new-password')->maxLength(4000)
                     ->placeholder(fn (Get $get): string => $get('has_token') ? __('Saved. Type here to replace it') : __('Only if the server asks for one')),
@@ -176,9 +338,9 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             ]);
     }
 
-    private function skillsField(): Repeater
+    private function skillsField(string $for): Repeater
     {
-        return Repeater::make('shared.skills')->hiddenLabel()->addActionLabel(__('Add a skill'))->defaultItems(0)->maxItems(40)->reorderable(false)->collapsible()
+        return Repeater::make("{$for}.skills")->label(__('Skills'))->hiddenLabel($for === 'shared')->addActionLabel(__('Add a skill'))->defaultItems(0)->maxItems(40)->reorderable(false)->collapsible()
             ->collapsed(fn (): bool => true)
             ->itemLabel(fn (array $state): string => ($state['name'] ?? null) ?: __('New skill'))
             ->schema([
@@ -288,21 +450,33 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
     {
         $data = $this->form->getState();
         $settings = app(Settings::class);
+        [$sharedBefore, $mineBefore] = [$this->manages() ? $settings->shared() : [], $this->personal() ? $settings->personal() : []];
+        $plugin = AssistantPlugin::get();
+        $skills = fn (string $for): array => array_values(array_map(fn (array $skill): array => Arr::only($skill, ['name', 'description', 'instructions', 'enabled']), $data[$for]['skills'] ?? []));
         $shared = $this->manages() ? [
             'models' => $this->models('shared', $data['shared']['models'] ?? []),
             // Without laravel/mcp the tab is not there: what was saved stays.
-            'servers' => Settings::supportsServers() ? $this->servers($data['shared']['servers'] ?? []) : ($settings->shared()['servers'] ?? []),
-            'skills' => array_values(array_map(fn (array $skill): array => Arr::only($skill, ['name', 'description', 'instructions', 'enabled']), $data['shared']['skills'] ?? [])),
-            'tavily_key' => trim((string) ($data['shared']['tavily_key'] ?? '')) ?: ($settings->shared()['tavily_key'] ?? null),
+            'servers' => Settings::supportsServers() ? $this->servers('shared', $data['shared']['servers'] ?? []) : ($sharedBefore['servers'] ?? []),
+            'skills' => $skills('shared'),
+            'telegram' => $plugin->usesTelegram() ? $this->telegram('shared', $data['shared']['telegram'] ?? [], $sharedBefore['telegram'] ?? []) : ($sharedBefore['telegram'] ?? []),
+            'tavily_key' => $this->tavilyKey($data['shared'] ?? [], $sharedBefore),
             'instructions' => trim((string) ($data['shared']['instructions'] ?? '')) ?: null,
         ] : null;
-        $mine = $this->personal() ? [
-            'models' => $this->models('mine', $data['mine']['models'] ?? []),
-            'instructions' => trim((string) ($data['mine']['instructions'] ?? '')) ?: null,
-        ] : null;
+        // A part they may not have now keeps what was saved: it is not used, and is there when they may again.
+        $mine = $this->personal() ? [...$mineBefore, ...array_filter([
+            'models' => $this->personal(SettingsPart::Models) ? $this->models('mine', $data['mine']['models'] ?? []) : null,
+            'instructions' => $this->personal(SettingsPart::Instructions) ? trim((string) ($data['mine']['instructions'] ?? '')) : null,
+            'skills' => $this->personal(SettingsPart::Skills) ? $skills('mine') : null,
+            'servers' => $this->personal(SettingsPart::Mcp) && Settings::supportsServers() ? $this->servers('mine', $data['mine']['servers'] ?? []) : null,
+            'tavily_key' => $this->personal(SettingsPart::Web) && $plugin->usesTavily() ? (string) $this->tavilyKey($data['mine'] ?? [], $mineBefore) : null,
+            'telegram' => $this->personal(SettingsPart::Telegram) && $plugin->allowsTelegram() ? $this->telegram('mine', $data['mine']['telegram'] ?? [], $mineBefore['telegram'] ?? []) : null,
+        ], fn (mixed $value): bool => $value !== null)] : null;
 
         $shared === null || $settings->saveShared($shared);
         $mine === null || $settings->savePersonal($mine);
+        $shared === null || $this->switchTelegram($settings->sharedRecord(), $sharedBefore['telegram'] ?? []);
+        $mine === null || $this->switchTelegram($settings->personalRecord(), $mineBefore['telegram'] ?? []);
+        $this->invitation = null;
         $this->load();
         Notification::make()->success()->title(__('Saved'))->send();
     }
@@ -356,11 +530,12 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
      * @param  array<array-key, array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
      */
-    private function servers(array $rows): array
+    private function servers(string $for, array $rows): array
     {
-        $saved = collect(app(Settings::class)->shared()['servers'] ?? []);
+        $settings = app(Settings::class);
+        $saved = collect(($for === 'mine' ? $settings->personal() : $settings->shared())['servers'] ?? []);
 
-        return array_values(array_map(function (array $row) use ($saved): array {
+        return array_values(array_map(function (array $row) use ($for, $saved): array {
             $old = $saved->firstWhere('id', $row['id'] ?? null);
             // A saved token is only for the server it was given for.
             $same = $old !== null && self::sameHost($old['url'], $row['url']);
@@ -371,7 +546,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
 
             if ($server['enabled']) {
                 try {
-                    $server['tools'] = Settings::toolsOf($server);
+                    $server['tools'] = Settings::toolsOf($server, public: $for === 'mine');
                 } catch (Throwable $exception) {
                     report($exception);
                     Notification::make()->warning()->persistent()->title(__(':name does not answer', ['name' => $server['name']]))->send();
@@ -384,6 +559,6 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
 
     public function render(): View
     {
-        return view('filament-ai-assistant::setup');
+        return view('filament-ai-assistant::setup', ['waiting' => $this->invitation !== null && $this->chat() === null]);
     }
 }

@@ -91,6 +91,15 @@ class PanelAgent implements Agent, Conversational, HasMiddleware, HasSkills, Has
             return null;
         }
 
+        if (app(PageTools::class)->isAway()) {
+            return <<<'TEXT'
+            The user writes from a phone, in Telegram: no page is open and nothing can be filled in or opened on a screen.
+            - Get what you need with look_up, which reads the pages of the panel, and with your other tools.
+            - To change something you have no tool for, say that it is done in the panel.
+            - Keep it short. No tables, no headings. Write full web addresses.
+            TEXT;
+        }
+
         $page = rescue(fn (): ?array => app(PageTools::class)->overview());
         $open = $page === null
             ? 'The user has no page open that you can read, or keeps it hidden from you.'
@@ -111,8 +120,14 @@ class PanelAgent implements Agent, Conversational, HasMiddleware, HasSkills, Has
 
     public function tools(): iterable
     {
+        $page = app()->bound(PageTools::class) ? app(PageTools::class) : null;
+
         return [
-            ...(app()->bound(PageTools::class) ? array_map(app(...), static::PAGE_TOOLS) : []),
+            ...array_map(app(...), match (true) {
+                $page === null => [],
+                $page->isAway() => array_values(array_intersect(static::PAGE_TOOLS, [Tools\LookUp::class])),
+                default => static::PAGE_TOOLS,
+            }),
             ...AssistantPlugin::get()->getTools(),
             ...AssistantPlugin::get()->getWebTools(),
         ];
@@ -159,6 +174,11 @@ class PanelAgent implements Agent, Conversational, HasMiddleware, HasSkills, Has
         }
 
         $page = app()->bound(PageTools::class) ? app(PageTools::class) : null;
+
+        if ($page?->isAway()) {
+            return $messages->all();
+        }
+
         $address = $page?->address();
         $names = array_map(fn (string $tool): string => Str::snake(class_basename($tool)), static::PAGE_TOOLS);
         $old = $results->filter(fn (ToolResult $result): bool => in_array($result->name, $names, true)

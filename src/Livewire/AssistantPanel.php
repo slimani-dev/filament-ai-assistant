@@ -26,9 +26,9 @@ class AssistantPanel extends Component
 
     private const int MAX_FILES = 5;
 
-    private const int MAX_KILOBYTES = 10240;
+    public const int MAX_KILOBYTES = 10240;
 
-    private const array FILES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf', 'text/plain', 'text/csv', 'text/markdown', 'application/json'];
+    public const array FILES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf', 'text/plain', 'text/csv', 'text/markdown', 'application/json'];
 
     /** @var array<int, mixed>  uploaded, waiting for the message they go with */
     public array $files = [];

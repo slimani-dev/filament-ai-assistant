@@ -85,6 +85,7 @@ AssistantPlugin::make()
     ->disclaimer('AI can make mistakes.')                 // your own words under the text box, or false for none
     ->suggestions(fn (?OpenPage $page): ?array => null)   // see “Suggestions”
     ->settings(fn (): bool => auth()->user()->isAdmin())  // a gear with the settings, see “Settings in the chat”
+    ->telegram()                                          // off by default, see “Telegram”
     ->agent(MyAgent::class)                               // see "Your own agent"
     ->engine(MyEngine::class);                            // see "Your own engine"
 ```
@@ -159,14 +160,59 @@ A gear at the top of the chat, for what you would rather not put in code:
 ```
 
 - **The first argument** says who sets things for everyone: the models in order with their keys, MCP servers, skills, and instructions. These people decide what the assistant is told and which servers it talks to, so keep them few.
-- **`personal`** says who gets a tab of their own, for their own keys and instructions. They are used for that user only, before the models of everyone.
+- **`personal`** says what users may have of their own. It is used for that user only, before what is set for everyone: see below.
 - What is chosen there comes first, then the models in your code or `config/ai.php`.
 - With tenants, each tenant has its own settings.
 - MCP servers need `composer require laravel/mcp`. The assistant asks before it uses a tool that the server does not mark as read-only.
 
+#### Of each user
+
+What is set for everyone is the default. Each user can have their own beside it, and you choose what:
+
+```php
+->settings(
+    fn (): bool => auth()->user()->isAdmin(),
+    personal: ['models', 'web', 'instructions', 'skills' => fn (): bool => auth()->user()->isEditor()],
+)
+```
+
+| Part | The user's own | And the one for everyone |
+|---|---|---|
+| `models` | asked first | takes over when theirs is at its limit |
+| `web` | their Tavily key is used | not used for them |
+| `mcp` | added to their chats | stays |
+| `skills` | added; one with the same name replaces it | stays |
+| `instructions` | added | stays |
+| `telegram` | their own bot | not offered to them |
+
+- `personal: true` allows all of them except `mcp`, `false` none. A closure can return a list too, and `SettingsPart` has the names.
+- `mcp` must be named: your server then calls addresses that users give. Only `https` addresses on the public internet are called.
+- A part you turn off is no longer used at once. What was saved in it stays, for when you turn it on again.
+
 Everything is kept encrypted in one table, and keys are never shown again. Run `php artisan migrate` to create it.
 
 For a screen of your own, give a Livewire component: `->settings(MyAssistantSettings::class)`.
+
+### Telegram
+
+Users talk to the same assistant from their phone, with text, voice notes, pictures, PDF and text files:
+
+```php
+->settings(fn (): bool => auth()->user()->isAdmin())->telegram()
+```
+
+1. Run `php artisan migrate`. A queue worker must run, and the site needs `https`.
+2. Make a bot with [@BotFather](https://t.me/BotFather) and put its token in the settings of the chat, under Telegram. It is connected when you save.
+3. Each user opens the settings, presses “Connect my Telegram”, then Start in Telegram. The link works once, for 10 minutes.
+
+- It answers only connected accounts, in private chats, as their user: the same permissions, tenant, tools, limits and instructions as in the panel, checked again for each message.
+- No page is open there. It can read the pages of the panel and use your tools, the web and MCP servers, but not fill in forms. What needs approval is asked with two buttons.
+- `/new` starts a new conversation and `/stop` disconnects the account.
+- Voice notes are written down by the first of your models whose provider can (OpenAI, Gemini, Groq, Mistral, OpenRouter…), then by `ai.default_for_transcription`.
+- A bot works for one site. One that already works elsewhere is refused, not taken over.
+- `telegram()` takes a closure to say who may. With `telegram` in `personal`, a user can bring a bot of their own.
+- Messages and answers pass through Telegram, and bot chats there are not end-to-end encrypted.
+- It needs the engine of the plugin, not one of your own.
 
 ### Suggestions
 

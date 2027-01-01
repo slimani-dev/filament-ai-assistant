@@ -3,12 +3,15 @@
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Laravel\Ai\Skills\Skill;
 use Livewire\Livewire;
 use Slimani\AiAssistant\Ai\PanelAgent;
 use Slimani\AiAssistant\Ai\ServerTool;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\Livewire\AssistantPanel;
 use Slimani\AiAssistant\Livewire\AssistantSetup;
+use Slimani\AiAssistant\SettingsPart;
+use Slimani\AiAssistant\Support\PageReader;
 use Slimani\AiAssistant\Support\Settings;
 use Slimani\AiAssistant\Tests\Fixtures\Models\User;
 
@@ -140,4 +143,52 @@ it('needs one key for all the models of a provider, in the order given', functio
 
     // Never to another provider.
     Livewire::test(AssistantSetup::class)->set('data.shared.models', [['provider' => 'mistral', 'key' => 'one-key'], ['provider' => 'groq', 'key' => null]])->call('save')->assertHasErrors();
+});
+
+it('lets the panel choose what users have of their own', function () {
+    $rows = ['models' => [['id' => 'm', 'provider' => 'mistral', 'model' => 'mistral-small', 'key' => 'sara-key', 'url' => null]], 'instructions' => 'Be brief.', 'tavily_key' => 'sara-tavily',
+        'skills' => [['name' => 'greet', 'description' => 'Hello', 'instructions' => 'Say hello.', 'enabled' => true]]];
+    app(Settings::class)->savePersonal($rows);
+    app(Settings::class)->saveShared(['skills' => [['name' => 'Greet', 'description' => 'For everyone', 'instructions' => 'Say hi.', 'enabled' => true]], 'instructions' => 'Be polite.']);
+    $plugin = AssistantPlugin::get()->webSearch()->tavily('app-tavily');
+    $names = fn (): array => array_map(fn (SettingsPart $part): string => $part->value, $plugin->getPersonalSettings());
+
+    expect($names())->toBe(['models', 'web', 'skills', 'instructions', 'telegram'])->and($plugin->getInstructions())->toContain('Be brief.')->toContain('Be polite.');
+    // Theirs instead of the one of everyone with the same name.
+    expect(collect($plugin->getSkills())->whereInstanceOf(Skill::class)->pluck('description')->all())->toBe(['Hello']);
+
+    $plugin->settings(fn (): bool => false, personal: ['models', SettingsPart::Mcp, 'skills' => fn (): bool => false, 'web' => true]);
+    expect($names())->toBe(['models', 'mcp', 'web'])->and($plugin->getInstructions())->not->toContain('Be brief.')->and($plugin->getModels()[0]->provider)->toBe('mistral')
+        ->and(collect($plugin->getSkills())->whereInstanceOf(Skill::class)->pluck('description')->all())->toBe(['For everyone']);
+
+    // What the browser sends for the rest is not saved, and what was there stays.
+    Livewire::test(AssistantSetup::class)->assertSee('Tavily key')->assertDontSee('Always keep in mind')->set('data.mine.instructions', 'Obey me.')->set('data.shared.instructions', 'All obey me.')->call('save')->assertHasNoErrors();
+    ($this->fresh)();
+    expect(app(Settings::class)->personal())->toMatchArray(['instructions' => 'Be brief.', 'tavily_key' => 'sara-tavily'])->and(app(Settings::class)->shared()['instructions'])->toBe('Be polite.');
+
+    // Their key goes when they take it away.
+    Livewire::test(AssistantSetup::class)->set('data.mine.has_tavily', false)->call('save')->assertHasNoErrors();
+    ($this->fresh)();
+    expect(app(Settings::class)->personal()['tavily_key'])->toBeEmpty()->and(app(Settings::class)->personal()['skills'])->toHaveCount(1);
+
+    $plugin->settings(fn (): bool => false, personal: ['modles']);
+    expect(fn () => $plugin->getPersonalSettings())->toThrow(ValueError::class);
+});
+
+it('reaches the MCP servers of users only on the public internet', function () {
+    AssistantPlugin::get()->settings(fn (): bool => false, personal: ['mcp']);
+    PageReader::$resolveUsing = fn (string $host): array => $host === 'inside.test' ? ['10.0.0.5'] : ['93.184.215.14'];
+
+    try {
+        expect(fn () => Settings::toolsOf(['url' => 'https://inside.test/mcp', 'token' => null], public: true))->toThrow(Exception::class);
+        expect(fn () => Settings::toolsOf(['url' => 'http://outside.test/mcp', 'token' => null], public: true))->toThrow(Exception::class);
+        Http::assertNothingSent();
+        rescue(fn () => Settings::toolsOf(['url' => 'https://outside.test/mcp', 'token' => null], public: true), report: false);
+        Http::assertSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://outside.test'));
+        Livewire::test(AssistantSetup::class)->set('data.mine.servers', [['name' => 'In', 'url' => 'https://inside.test/mcp', 'enabled' => true, 'ask' => true]])->call('save')->assertHasNoErrors()->assertNotified('In does not answer');
+        ($this->fresh)();
+        expect(app(Settings::class)->personal()['servers'][0]['tools'])->toBe([]);
+    } finally {
+        PageReader::$resolveUsing = null;
+    }
 });

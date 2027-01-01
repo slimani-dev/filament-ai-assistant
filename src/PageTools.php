@@ -36,9 +36,15 @@ class PageTools
     private ?OpenPage $page;
 
     /** @param  list<array{disk: string, path: string, name: string, mime: string}>  $files  sent with the message */
-    public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources, private readonly array $files = [])
+    public function __construct(private readonly PageSession $session, private readonly Resources $resources = new Resources, private readonly array $files = [], private readonly bool $away = false)
     {
         $this->page = $session->page();
+    }
+
+    /** The user writes from outside the panel, such as Telegram: no page is open. */
+    public function isAway(): bool
+    {
+        return $this->away;
     }
 
     /** @return array<string, mixed> */

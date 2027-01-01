@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use Laravel\Ai\Skills\Skill;
 use Laravel\Mcp\Client;
 use Laravel\Mcp\Client\Primitives\Tool;
+use Laravel\Mcp\WebClient;
 use Slimani\AiAssistant\Ai\ServerTool;
 use Slimani\AiAssistant\AiModel;
 use Slimani\AiAssistant\Models\AssistantSettings;
@@ -49,6 +50,18 @@ class Settings
         return $this->get($this->personalScope());
     }
 
+    /** The record behind shared(). */
+    public function sharedRecord(): ?AssistantSettings
+    {
+        return AssistantSettings::query()->firstWhere('scope', $this->scope());
+    }
+
+    /** The record behind personal(). */
+    public function personalRecord(): ?AssistantSettings
+    {
+        return AssistantSettings::query()->firstWhere('scope', $this->personalScope());
+    }
+
     /** @param  array<string, mixed>  $data */
     public function saveShared(array $data): void
     {
@@ -87,19 +100,26 @@ class Settings
         return collect($rows)->first(fn (array $row): bool => ($row['provider'] ?? null) === $provider && blank($row['url'] ?? null) && filled($row['key'] ?? null))['key'] ?? null;
     }
 
-    /** @return list<Skill> */
-    public function skills(): array
+    /**
+     * @param  array<string, mixed>  $settings
+     * @return list<Skill>
+     */
+    public static function skills(array $settings): array
     {
-        return collect($this->shared()['skills'] ?? [])->where('enabled', true)
+        return collect($settings['skills'] ?? [])->where('enabled', true)
             ->map(fn (array $skill): Skill => new Skill($skill['name'], $skill['description'], $skill['instructions']))->values()->all();
     }
 
-    /** @return list<ServerTool> */
-    public function tools(): array
+    /**
+     * @param  array<string, mixed>  $settings
+     * @param  bool  $public  only servers on the public internet
+     * @return list<ServerTool>
+     */
+    public static function tools(array $settings, bool $public = false): array
     {
-        return ! self::supportsServers() ? [] : collect($this->shared()['servers'] ?? [])->where('enabled', true)
-            ->flatMap(function (array $server): array {
-                $client = self::client($server);
+        return ! self::supportsServers() ? [] : collect($settings['servers'] ?? [])->where('enabled', true)
+            ->flatMap(function (array $server) use ($public): array {
+                $client = self::client($server, $public);
 
                 return array_map(fn (array $tool): ServerTool => new ServerTool(Tool::from($client, $tool), $server['name'], $server['ask']), $server['tools']);
             })
@@ -118,9 +138,9 @@ class Settings
      * @param  array{url: string, token: ?string}  $server
      * @return list<array<string, mixed>>
      */
-    public static function toolsOf(array $server): array
+    public static function toolsOf(array $server, bool $public = false): array
     {
-        $client = self::client($server);
+        $client = self::client($server, $public);
 
         try {
             return $client->tools()->map(fn (Tool $tool): array => [
@@ -157,9 +177,9 @@ class Settings
     }
 
     /** @param  array{url: string, token?: ?string}  $server */
-    private static function client(array $server): Client
+    private static function client(array $server, bool $public): Client
     {
-        $client = Client::web($server['url'])->withTimeout(20);
+        $client = ($public ? new WebClient(new PublicTransport($server['url'])) : Client::web($server['url']))->withTimeout(20);
 
         return filled($server['token'] ?? null) ? $client->withToken($server['token']) : $client;
     }

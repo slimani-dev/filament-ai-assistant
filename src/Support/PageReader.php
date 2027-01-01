@@ -84,7 +84,7 @@ class PageReader
     }
 
     /** Host, port and address for curl. Null when it is not on the public internet: this runs inside the network of the server. */
-    private static function publicAddress(string $url): ?string
+    public static function publicAddress(string $url): ?string
     {
         $parts = parse_url($url);
         $host = strtolower((string) ($parts['host'] ?? ''));

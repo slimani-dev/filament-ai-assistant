@@ -9,6 +9,7 @@ use Filament\Panel;
 use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Str;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Providers\Provider;
 use Laravel\Ai\Providers\Tools\WebFetch;
@@ -18,6 +19,7 @@ use Livewire\Component;
 use Slimani\AiAssistant\Ai\PanelAgent;
 use Slimani\AiAssistant\Ai\Tools\ReadWebPage;
 use Slimani\AiAssistant\Ai\Tools\SearchWeb;
+use Slimani\AiAssistant\Chats\Chats;
 use Slimani\AiAssistant\Engines\AiEngine;
 use Slimani\AiAssistant\Engines\Engine;
 use Slimani\AiAssistant\Support\OpenPage;
@@ -54,6 +56,8 @@ class AssistantPlugin implements Plugin
 
     protected string|Closure|null $tavilyKey = null;
 
+    protected bool|Closure $telegram = false;
+
     protected bool|Closure $showModel = false;
 
     protected bool|Closure $showUsage = false;
@@ -83,7 +87,8 @@ class AssistantPlugin implements Plugin
     /** @var class-string<Component>|bool|Closure */
     protected string|bool|Closure $settings = false;
 
-    protected bool|Closure $personalSettings = false;
+    /** @var bool|array<array-key, SettingsPart|string|bool|Closure>|Closure */
+    protected bool|array|Closure $personalSettings = false;
 
     public static function make(): static
     {
@@ -198,7 +203,9 @@ class AssistantPlugin implements Plugin
     /** @return array<string, mixed> */
     protected function personalSettings(): array
     {
-        return $this->hasPersonalSettings() ? app(Settings::class)->personal() : [];
+        $parts = $this->getPersonalSettings();
+
+        return $parts === [] ? [] : array_intersect_key(app(Settings::class)->personal(), array_flip(array_map(fn (SettingsPart $part): string => $part->key(), $parts)));
     }
 
     public function findModel(string $name): ?AiModel
@@ -266,7 +273,7 @@ class AssistantPlugin implements Plugin
 
         ['max' => $max, 'allow' => $allow, 'country' => $country, 'fetch' => $fetch] = $this->webOptions;
 
-        return new Web(($this->sharedSettings()['tavily_key'] ?? null) ?: $this->evaluate($this->tavilyKey), $max, $allow, $country, $message, $fetch);
+        return new Web(($this->personalSettings()['tavily_key'] ?? null) ?: ($this->sharedSettings()['tavily_key'] ?? null) ?: $this->evaluate($this->tavilyKey), $max, $allow, $country, $message, $fetch);
     }
 
     /** @return list<object> */
@@ -379,7 +386,8 @@ class AssistantPlugin implements Plugin
     {
         return collect($this->tools)->flatMap(fn (array|Closure $tools): array => [...$this->evaluate($tools)])
             ->map(fn (object|string $tool): object => is_string($tool) ? app($tool) : $tool)
-            ->concat($this->sharedSettings() === [] ? [] : app(Settings::class)->tools())->values()->all();
+            ->concat(Settings::tools($this->sharedSettings()))->concat(Settings::tools($this->personalSettings(), public: true))
+            ->values()->all();
     }
 
     /**
@@ -423,7 +431,7 @@ class AssistantPlugin implements Plugin
             $skills instanceof Closure => [...$this->evaluate($skills)],
             is_array($skills) => $skills,
             default => [$skills],
-        })->concat($this->sharedSettings() === [] ? [] : app(Settings::class)->skills())->values()->all();
+        })->concat(collect([...Settings::skills($this->personalSettings()), ...Settings::skills($this->sharedSettings())])->unique(fn (Skill $skill): string => Str::slug($skill->name)))->values()->all();
     }
 
     /** The words on the button in the top bar. Give a closure to translate them. */
@@ -462,14 +470,46 @@ class AssistantPlugin implements Plugin
      * The gear at the top of the chat: models with their keys, MCP servers, skills and instructions.
      *
      * @param  class-string<Component>|bool|Closure  $settings  who sets them for everyone, or a Livewire component of your own
-     * @param  bool|Closure  $personal  who may add keys and instructions of their own, used for them only
+     * @param  bool|array<array-key, SettingsPart|string|bool|Closure>|Closure  $personal  what users may have of their own, for them only:
+     *                                                                                     true for all but MCP servers, or a list such as ['models', 'web', 'skills' => fn (): bool => …]
      */
-    public function settings(string|bool|Closure $settings = true, bool|Closure $personal = false): static
+    public function settings(string|bool|Closure $settings = true, bool|array|Closure $personal = false): static
     {
         $this->settings = $settings;
         $this->personalSettings = $personal;
 
         return $this;
+    }
+
+    /**
+     * Lets users talk to the assistant from Telegram, each with an account they connect and with their own permissions.
+     * Whoever manages settings() gives it a bot there.
+     *
+     * @param  bool|Closure  $condition  who may
+     */
+    public function telegram(bool|Closure $condition = true): static
+    {
+        $this->telegram = $condition;
+
+        return $this;
+    }
+
+    /** With the engine of the plugin: another engine has its own ways. */
+    public function usesTelegram(): bool
+    {
+        return $this->telegram !== false && $this->settings !== false && ! is_string($this->settings) && $this->getEngine() instanceof AiEngine;
+    }
+
+    /** The signed in user may. */
+    public function allowsTelegram(): bool
+    {
+        return $this->usesTelegram() && $this->isVisible() && $this->evaluate($this->telegram) === true;
+    }
+
+    /** There is a bot to talk to, or the user may bring one. */
+    public function offersTelegram(): bool
+    {
+        return $this->allowsTelegram() && ($this->allowsPersonal(SettingsPart::Telegram) || Chats::bot() !== null);
     }
 
     public function managesSettings(): bool
@@ -479,14 +519,39 @@ class AssistantPlugin implements Plugin
 
     public function hasPersonalSettings(): bool
     {
-        return ! is_string($this->settings) && $this->evaluate($this->personalSettings) === true;
+        return $this->getPersonalSettings() !== [];
+    }
+
+    /** @return list<SettingsPart> what the signed in user may have of their own */
+    public function getPersonalSettings(): array
+    {
+        $chosen = is_string($this->settings) ? false : $this->evaluate($this->personalSettings);
+
+        if (! is_array($chosen)) {
+            // MCP servers make your server call addresses users give: only when you name it.
+            return $chosen === true ? array_values(array_filter(SettingsPart::cases(), fn (SettingsPart $part): bool => $part !== SettingsPart::Mcp)) : [];
+        }
+
+        $parts = [];
+
+        foreach ($chosen as $name => $part) {
+            [$part, $allowed] = is_int($name) ? [$part, true] : [$name, $this->evaluate($part) === true];
+            $allowed && $parts[] = $part instanceof SettingsPart ? $part : SettingsPart::from($part);
+        }
+
+        return $parts;
+    }
+
+    public function allowsPersonal(SettingsPart $part): bool
+    {
+        return in_array($part, $this->getPersonalSettings(), true);
     }
 
     public function getSettings(): ?string
     {
         return match (true) {
             is_string($this->settings) => $this->settings,
-            $this->managesSettings() || $this->hasPersonalSettings() => 'filament-ai-assistant-setup',
+            $this->managesSettings() || $this->hasPersonalSettings() || $this->offersTelegram() => 'filament-ai-assistant-setup',
             default => null,
         };
     }

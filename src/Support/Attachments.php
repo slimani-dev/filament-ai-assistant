@@ -28,6 +28,15 @@ class Attachments
         ], $files);
     }
 
+    /** @return array{path: string, name: string, mime: string} */
+    public static function keep(string $contents, string $name, string $mime): array
+    {
+        $path = self::directory().'/'.now()->format('Y-m-d').'/'.Str::random(40);
+        self::disk()->put($path, $contents);
+
+        return ['path' => $path, 'name' => Str::limit(basename(str_replace('\\', '/', $name)), 120, ''), 'mime' => $mime];
+    }
+
     /**
      * The message with the text files written in it.
      *

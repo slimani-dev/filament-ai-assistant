@@ -25,6 +25,7 @@ class AssistantServiceProvider extends ServiceProvider
     {
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'filament-ai-assistant');
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->loadRoutesFrom(__DIR__.'/../routes/webhooks.php');
         Livewire::component('filament-ai-assistant-panel', AssistantPanel::class);
         Livewire::component('filament-ai-assistant-setup', AssistantSetup::class);
         FilamentAsset::register([

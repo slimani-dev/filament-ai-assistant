@@ -2,6 +2,17 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.13.0 - 2027-01-01
+
+### Added
+- `->telegram()`: users talk to the assistant from Telegram with text, voice notes, pictures and files, each with an account they connect and with their own permissions. The bot is set in the settings of the chat.
+- Users can have more of their own in the settings: a Tavily key, skills, MCP servers and a Telegram bot, used instead of or beside the ones for everyone. `personal:` takes a list, to allow each part by itself.
+- A saved Tavily key can be removed.
+
+### Changed
+- `personal: true` now allows all of this except MCP servers. Name the parts to keep what it was: `personal: ['models', 'instructions']`.
+- Run `php artisan migrate`: there is a new table.
+
 ## v0.12.0 - 2027-01-01
 
 ### Added

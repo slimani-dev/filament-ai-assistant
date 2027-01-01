@@ -212,6 +212,7 @@ html:not(.sla-docked) .sla-panel { display: none; }
 .sla-back { display: flex; align-items: center; gap: .4rem; margin-block-end: .5rem; padding: .3rem 0; color: var(--sla-dim); font-size: .8rem; }
 .sla-back:hover { color: var(--sla-text); }
 [dir='rtl'] .sla-back svg { rotate: 180deg; }
+.sla-setup .fi-tabs { flex-wrap: wrap; overflow: visible; }
 .sla-setup > footer { position: sticky; inset-block-end: 0; z-index: 2; display: flex; margin-block-start: 1.25rem; padding-block: .75rem 1rem; background: var(--sla-bg); border-block-start: 1px solid var(--sla-line); }
 .sla-setup > footer > button { flex: 1; }
 /* Under an answer, and under the text box. */
