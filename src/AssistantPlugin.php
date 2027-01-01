@@ -16,10 +16,13 @@ use Laravel\Ai\Providers\Tools\WebSearch;
 use Laravel\Ai\Skills\Skill;
 use Livewire\Component;
 use Slimani\AiAssistant\Ai\PanelAgent;
+use Slimani\AiAssistant\Ai\Tools\ReadWebPage;
+use Slimani\AiAssistant\Ai\Tools\SearchWeb;
 use Slimani\AiAssistant\Engines\AiEngine;
 use Slimani\AiAssistant\Engines\Engine;
 use Slimani\AiAssistant\Support\OpenPage;
 use Slimani\AiAssistant\Support\Settings;
+use Slimani\AiAssistant\Support\Web;
 
 class AssistantPlugin implements Plugin
 {
@@ -46,6 +49,10 @@ class AssistantPlugin implements Plugin
 
     /** @var array{max: ?int, allow: list<string>, city: ?string, region: ?string, country: ?string, fetch: bool} */
     protected array $webOptions = ['max' => 5, 'allow' => [], 'city' => null, 'region' => null, 'country' => null, 'fetch' => false];
+
+    protected bool $tavily = false;
+
+    protected string|Closure|null $tavilyKey = null;
 
     protected bool|Closure $showModel = false;
 
@@ -231,11 +238,48 @@ class AssistantPlugin implements Plugin
         return $this;
     }
 
-    /** @return list<WebSearch|WebFetch> */
+    /**
+     * Searches with Tavily instead of the provider, so every model can: also those without a search, or on a plan
+     * without one. Turned on by webSearch(), whose limits apply. A key set in the settings of the chat comes first.
+     *
+     * @param  string|Closure|null  $key  without one Tavily takes a few requests, enough to try it
+     */
+    public function tavily(string|Closure|null $key = null): static
+    {
+        $this->tavily = true;
+        $this->tavilyKey = $key;
+
+        return $this;
+    }
+
+    public function usesTavily(): bool
+    {
+        return $this->tavily;
+    }
+
+    /** One for each answer; null when the provider searches, or nobody. */
+    public function getWeb(string $message = ''): ?Web
+    {
+        if (! $this->tavily || ! $this->evaluate($this->webSearch)) {
+            return null;
+        }
+
+        ['max' => $max, 'allow' => $allow, 'country' => $country, 'fetch' => $fetch] = $this->webOptions;
+
+        return new Web(($this->sharedSettings()['tavily_key'] ?? null) ?: $this->evaluate($this->tavilyKey), $max, $allow, $country, $message, $fetch);
+    }
+
+    /** @return list<object> */
     public function getWebTools(): array
     {
         if (! $this->evaluate($this->webSearch)) {
             return [];
+        }
+
+        if ($this->tavily) {
+            $web = app()->bound(Web::class) ? app(Web::class) : $this->getWeb();
+
+            return $web === null ? [] : [new SearchWeb($web), new ReadWebPage($web)];
         }
 
         ['max' => $max, 'allow' => $allow, 'city' => $city, 'region' => $region, 'country' => $country, 'fetch' => $fetch] = $this->webOptions;

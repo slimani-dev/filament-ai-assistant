@@ -114,6 +114,20 @@ The provider of the model does the search, and the sources are shown as links un
 - `fetch: true` also lets the model open a page by its address. An address can carry data out of your application, so use it together with `allow`.
 - Searches are billed by the provider, apart from the tokens, and some plans have none. When only the search is refused, the assistant answers without it, the chat says “Could not search the web”, and a warning is logged.
 
+#### With any model
+
+Some models have no search, and some plans refuse it. Then let [Tavily](https://tavily.com) search:
+
+```php
+->webSearch(allow: ['laravel.com'])->tavily(config('services.tavily.key'))
+```
+
+- It works with every model that can use tools, and `max` (searches in one answer), `allow` and `country` apply to all of them.
+- The assistant can also read a page: one it found, or an address the user wrote. With `fetch: true` any address, see above.
+- A key is free for a number of searches each month. Without one Tavily takes only a few requests from each internet address, and may refuse the first one where many share it.
+- With `settings()` the key can be put in the settings of the chat instead.
+- What is searched is sent to Tavily.
+
 ### Several models
 
 The first one answers. The next takes over when it is at its limit, down, or its key is refused:

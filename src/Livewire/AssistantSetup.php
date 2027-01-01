@@ -80,6 +80,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                 'models' => $models($shared['models'] ?? []),
                 'servers' => array_map(fn (array $server): array => [...Arr::only($server, ['id', 'name', 'url', 'ask', 'enabled']), 'token' => null, 'has_token' => filled($server['token']), 'tools' => array_column($server['tools'], 'name')], $shared['servers'] ?? []),
                 'skills' => $shared['skills'] ?? [],
+                'tavily_key' => null, 'has_tavily' => filled($shared['tavily_key'] ?? null),
                 'instructions' => $shared['instructions'] ?? null,
             ],
             'mine' => ['models' => $models($mine['models'] ?? []), 'instructions' => $mine['instructions'] ?? null],
@@ -94,6 +95,12 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             Tabs::make()->contained(false)->tabs([
                 Tab::make(__('Model'))->visible($manages)->schema([
                     $this->modelsField('shared')->helperText(__('The first one answers. The next takes over when it is at its limit or down, then the ones of the application.')),
+                ]),
+                Tab::make(__('Web'))->visible(fn (): bool => $this->manages() && AssistantPlugin::get()->usesTavily())->schema([
+                    Hidden::make('shared.has_tavily'),
+                    TextInput::make('shared.tavily_key')->label(__('Tavily key'))->password()->autocomplete('new-password')->maxLength(200)
+                        ->placeholder(fn (Get $get): ?string => $get('shared.has_tavily') ? __('Saved. Type here to replace it') : null)
+                        ->helperText(__('For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.')),
                 ]),
                 Tab::make('MCP')->visible(fn (): bool => $this->manages() && Settings::supportsServers())->schema([$this->serversField()]),
                 Tab::make(__('Skills'))->visible($manages)->schema([$this->skillsField()]),
@@ -263,6 +270,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             // Without laravel/mcp the tab is not there: what was saved stays.
             'servers' => Settings::supportsServers() ? $this->servers($data['shared']['servers'] ?? []) : ($settings->shared()['servers'] ?? []),
             'skills' => array_values(array_map(fn (array $skill): array => Arr::only($skill, ['name', 'description', 'instructions', 'enabled']), $data['shared']['skills'] ?? [])),
+            'tavily_key' => trim((string) ($data['shared']['tavily_key'] ?? '')) ?: ($settings->shared()['tavily_key'] ?? null),
             'instructions' => trim((string) ($data['shared']['instructions'] ?? '')) ?: null,
         ] : null;
         $mine = $this->personal() ? [

@@ -33,6 +33,7 @@ use Slimani\AiAssistant\Support\Attachments;
 use Slimani\AiAssistant\Support\PageSession;
 use Slimani\AiAssistant\Support\Refusal;
 use Slimani\AiAssistant\Support\Suggestions;
+use Slimani\AiAssistant\Support\Web;
 use Throwable;
 
 /** Asks the model, as the user who wrote the message: same panel, same tenant, same permissions. */
@@ -99,10 +100,16 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
             $this->approved === null ? $answer->update(['files' => $this->files]) : $this->files = $answer->get('files') ?? [];
             $session === null || app()->instance(PageTools::class, new PageTools($session, files: Attachments::stored($this->files)));
 
+            // After a yes the message is the one it was asked for.
+            $this->approved === null ? $answer->update(['message' => $this->message]) : $this->message = (string) $answer->get('message');
+            $web = AssistantPlugin::get()->getWeb($this->message);
+            $web === null || app()->instance(Web::class, $web);
+
             try {
                 $this->ask($answer);
             } finally {
                 app()->forgetInstance(PageTools::class);
+                app()->forgetInstance(Web::class);
                 UseModels::missedWeb();
             }
         });
@@ -174,14 +181,18 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
      */
     private function about(Answer $answer, AgentResponse $response): array
     {
+        $web = app()->bound(Web::class) ? app(Web::class) : null;
+
         return [
             'model' => AssistantPlugin::get()->findModel((string) $response->meta->provider)?->getLabel() ?? $response->meta->model,
-            'missed_web' => UseModels::missedWeb(),
+            'missed_web' => UseModels::missedWeb() || $web?->failed(),
             'tokens' => (int) $answer->get('tokens') + $response->usage->totalTokens(),
             // Each step has its own: it may search, then use a tool, then answer.
             'sources' => $response->steps->flatMap(fn (Step $step): array => $step->meta->citations->all())
                 ->concat($response->meta->citations)->whereInstanceOf(UrlCitation::class)
-                ->map(fn (UrlCitation $citation): array => ['url' => $citation->url, 'title' => $citation->title])->unique('url')->values()->all(),
+                ->map(fn (UrlCitation $citation): array => ['url' => $citation->url, 'title' => $citation->title])
+                // Found before a yes, then after it.
+                ->concat($answer->get('sources') ?? [])->concat($web?->sources() ?? [])->unique('url')->values()->all(),
         ];
     }
 

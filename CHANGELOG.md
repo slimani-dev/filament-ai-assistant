@@ -2,6 +2,12 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.11.0 - 2027-01-01
+
+### Added
+- `->tavily()`: searches the web with Tavily instead of the provider of the model, so every model that can use tools can search, and `allow` works with all of them. The key can also be put in the settings of the chat.
+- With it the assistant can read a page it found, or an address the user wrote.
+
 ## v0.10.1 - 2027-01-01
 
 ### Fixed
