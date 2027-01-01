@@ -23,6 +23,7 @@ use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Step;
 use Laravel\Ai\Responses\Data\UrlCitation;
 use RuntimeException;
+use Slimani\AiAssistant\Ai\Middleware\UseModels;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\Engines\AiEngine;
 use Slimani\AiAssistant\Exceptions\AnswerCutShort;
@@ -102,6 +103,7 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
                 $this->ask($answer);
             } finally {
                 app()->forgetInstance(PageTools::class);
+                UseModels::missedWeb();
             }
         });
     }
@@ -168,12 +170,13 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
     /**
      * What is shown under the answer. After a yes the tokens of the question count too.
      *
-     * @return array{model: ?string, tokens: int, sources: list<array<string, mixed>>}
+     * @return array{model: ?string, missed_web: bool, tokens: int, sources: list<array<string, mixed>>}
      */
     private function about(Answer $answer, AgentResponse $response): array
     {
         return [
             'model' => AssistantPlugin::get()->findModel((string) $response->meta->provider)?->getLabel() ?? $response->meta->model,
+            'missed_web' => UseModels::missedWeb(),
             'tokens' => (int) $answer->get('tokens') + $response->usage->totalTokens(),
             // Each step has its own: it may search, then use a tool, then answer.
             'sources' => $response->steps->flatMap(fn (Step $step): array => $step->meta->citations->all())

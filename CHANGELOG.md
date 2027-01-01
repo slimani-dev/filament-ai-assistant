@@ -2,6 +2,12 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.10.1 - 2027-01-01
+
+### Fixed
+- When the web search was refused, or the model has none, the assistant could answer from memory as if it had searched. It is now told to say so, and the chat shows “Could not search the web” under the answer.
+- Texts with a number were shown in the fallback language of the app to users in English.
+
 ## v0.10.0 - 2027-01-01
 
 Run `php artisan migrate` and `php artisan filament:assets` after the update.

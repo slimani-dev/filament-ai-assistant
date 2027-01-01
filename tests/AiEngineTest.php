@@ -268,3 +268,9 @@ it('has every text in French and Arabic', function (string $locale) {
         }
     }
 })->with(['fr', 'ar']);
+
+it('counts in English when the app falls back to another language', function () {
+    app()->setFallbackLocale('ar');
+
+    expect(trans_choice('Worked :seconds s · :count step|Worked :seconds s · :count steps', 2, ['seconds' => 3]))->toBe('Worked 3 s · 2 steps');
+});

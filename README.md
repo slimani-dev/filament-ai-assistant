@@ -89,6 +89,8 @@ AssistantPlugin::make()
     ->engine(MyEngine::class);                            // see "Your own engine"
 ```
 
+`showLimits()` counts the messages of `rateLimit()`, not what is left at your provider, which does not tell. Behind a shared key the provider can refuse earlier; then the chat says when to ask again.
+
 The `show…` options and `disclaimer()` also take a closure, to show them to some users only.
 
 ### Web search
@@ -110,7 +112,7 @@ The provider of the model does the search, and the sources are shown as links un
 - Other providers, and the Gemma models, answer without searching.
 - With `allow`, a provider that cannot keep to the list does not search at all.
 - `fetch: true` also lets the model open a page by its address. An address can carry data out of your application, so use it together with `allow`.
-- Searches are billed by the provider, apart from the tokens, and some plans have none. When only the search is refused, the assistant answers without it and a warning is logged.
+- Searches are billed by the provider, apart from the tokens, and some plans have none. When only the search is refused, the assistant answers without it, the chat says “Could not search the web”, and a warning is logged.
 
 ### Several models
 

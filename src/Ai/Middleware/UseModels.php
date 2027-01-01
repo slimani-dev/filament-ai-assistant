@@ -26,6 +26,8 @@ use Slimani\AiAssistant\Support\Refusal;
 /** Gives each model the web tools it can use, and lets the next one take over only before anything was done. */
 class UseModels
 {
+    private const string MISSED = 'filament-ai-assistant.missed-web';
+
     public function handle(PendingStep $step, Closure $next): mixed
     {
         try {
@@ -42,6 +44,15 @@ class UseModels
             // A refused key, or a model that is not there, is a reason to try the next one too.
             throw $exception instanceof FailoverableException ? $exception : ProviderConnectionException::forProvider($step->provider, $exception->getCode(), $exception);
         }
+    }
+
+    /** Whether the last call should have been able to search, and could not. Asked once. */
+    public static function missedWeb(): bool
+    {
+        $missed = app()->bound(self::MISSED);
+        app()->forgetInstance(self::MISSED);
+
+        return $missed;
     }
 
     /** One call to the model. When only its search is refused, as by a plan without it, the model answers without. */
@@ -72,7 +83,15 @@ class UseModels
 
     private static function withoutWeb(PendingStep $step): PendingStep
     {
-        return $step->withTools(array_filter($step->tools, fn (mixed $tool): bool => ! self::isWeb($tool)));
+        if (array_filter($step->tools, self::isWeb(...)) === []) {
+            return $step;
+        }
+
+        app()->instance(self::MISSED, true);
+
+        // Else it answers from memory as if it had searched.
+        return $step->withTools(array_filter($step->tools, fn (mixed $tool): bool => ! self::isWeb($tool)))
+            ->withInstructions($step->instructions."\n\n".'You cannot search the web for this answer. When the user asked for a search, or the question needs one, say first that you could not search. Never give what you remember as if you had found it, and say that it may be out of date.');
     }
 
     /** Only the web tools this model can use, and how to use them. */
@@ -91,9 +110,14 @@ class UseModels
             // These take no list of sites: rather no search than one outside it.
             && ($tool->allowedDomains === [] || ! ($provider instanceof GeminiProvider || $provider instanceof GroqProvider)));
 
-        $step = $step->withTools(array_filter($step->tools, fn (mixed $tool): bool => ! in_array($tool, $web, true) || in_array($tool, $usable, true)));
+        if ($usable === []) {
+            return self::withoutWeb($step);
+        }
 
-        return $usable === [] ? $step : $step->withInstructions($step->instructions."\n\n".<<<'TEXT'
+        app()->forgetInstance(self::MISSED);
+
+        return $step->withTools(array_filter($step->tools, fn (mixed $tool): bool => ! in_array($tool, $web, true) || in_array($tool, $usable, true)))
+            ->withInstructions($step->instructions."\n\n".<<<'TEXT'
             You can search the web:
             - Only for what is not on the open page or in your tools: news, prices, rules, facts about the world. The records of this application come first.
             - Never put private data of the application in a search: no names of clients, amounts, emails or notes.

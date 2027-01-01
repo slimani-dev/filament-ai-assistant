@@ -150,5 +150,6 @@
     "The first one answers. The next takes over when it is at its limit or down, then the ones of the application.": "Le premier répond. Le suivant prend le relais quand il a atteint sa limite ou ne répond plus, puis ceux de l’application.",
     "Without one, the key of the application is used.": "Sans clé, celle de l’application est utilisée.",
     "Your own key is needed here.": "Il faut votre propre clé ici.",
-    "Your own keys, used first and only for you.": "Vos propres clés, utilisées en premier et seulement pour vous."
+    "Your own keys, used first and only for you.": "Vos propres clés, utilisées en premier et seulement pour vous.",
+    "Could not search the web": "Recherche sur le web impossible"
 }

@@ -1,0 +1,4 @@
+{
+    ":count tool|:count tools": ":count tool|:count tools",
+    "Worked :seconds s · :count step|Worked :seconds s · :count steps": "Worked :seconds s · :count step|Worked :seconds s · :count steps"
+}

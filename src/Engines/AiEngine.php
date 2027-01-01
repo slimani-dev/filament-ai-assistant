@@ -70,6 +70,7 @@ class AiEngine implements Deferred, Engine, Limited
         $reply->steps = $page->steps;
         $reply->actions = $page->actions;
         $reply->sources($answer->get('sources') ?? [])->writtenBy($answer->get('model'), $answer->get('tokens'));
+        $reply->missedWeb = (bool) $answer->get('missed_web');
 
         return $answer->is(Answer::ASKING) ? $reply->approval($token, self::describe($answer->get('approvals') ?? [])) : $reply;
     }

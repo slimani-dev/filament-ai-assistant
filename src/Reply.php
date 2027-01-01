@@ -23,6 +23,9 @@ class Reply
     /** Input and output together, as shown by AssistantPlugin::showUsage(). */
     public ?int $tokens = null;
 
+    /** It was written without the web search it should have had: the chat says so. */
+    public bool $missedWeb = false;
+
     /** Set when the answer comes later (Engines\Deferred). */
     public ?string $pending = null;
 

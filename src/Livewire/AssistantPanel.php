@@ -174,7 +174,7 @@ class AssistantPanel extends Component
             $conversations[$this->current]['messages'][$index] = [
                 ...$message, 'id' => (string) Str::ulid(), 'pending' => null,
                 'blocks' => $reply->blocks, 'steps' => $reply->steps, 'seconds' => max(1, time() - $message['at']),
-                'model' => $reply->model, 'tokens' => $reply->tokens,
+                'model' => $reply->model, 'tokens' => $reply->tokens, 'missed_web' => $reply->missedWeb,
             ];
             $this->store($conversations);
             $this->dispatch('sla-answered', actions: $reply->actions);
@@ -267,7 +267,7 @@ class AssistantPanel extends Component
 
         $messages[] = [
             'id' => (string) Str::ulid(), 'from' => 'assistant', 'pending' => $reply->pending, 'at' => time(),
-            'blocks' => $reply->blocks, 'steps' => [], 'seconds' => 0, 'model' => $reply->model, 'tokens' => $reply->tokens,
+            'blocks' => $reply->blocks, 'steps' => [], 'seconds' => 0, 'model' => $reply->model, 'tokens' => $reply->tokens, 'missed_web' => $reply->missedWeb,
         ];
 
         $conversation = ['title' => $conversations[$this->current]['title'] ?? (($asked ?: ($files[0]['name'] ?? null)) ?: __('New conversation')), 'messages' => array_slice($messages, -40)];

@@ -150,5 +150,6 @@
     "The first one answers. The next takes over when it is at its limit or down, then the ones of the application.": "يجيب الأول، ويحل التالي محله عند بلوغ حده أو تعطله، ثم نماذج التطبيق.",
     "Without one, the key of the application is used.": "بدون مفتاح، يستعمل مفتاح التطبيق.",
     "Your own key is needed here.": "يلزم مفتاحك الخاص هنا.",
-    "Your own keys, used first and only for you.": "مفاتيحك الخاصة، تستعمل أولا ولك وحدك."
+    "Your own keys, used first and only for you.": "مفاتيحك الخاصة، تستعمل أولا ولك وحدك.",
+    "Could not search the web": "تعذر البحث في الويب"
 }

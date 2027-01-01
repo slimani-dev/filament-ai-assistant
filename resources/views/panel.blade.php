@@ -75,7 +75,7 @@
                         @foreach ($message['blocks'] as $block)
                             @includeIf('filament-ai-assistant::blocks.'.$block['type'], $block)
                         @endforeach
-                        @if (($message['pending'] ?? null) === null && $about = array_filter([$showModel ? $message['model'] ?? null : null, $showUsage && ($message['tokens'] ?? 0) ? __(':count tokens', ['count' => \Illuminate\Support\Number::format($message['tokens'])]) : null]))
+                        @if (($message['pending'] ?? null) === null && $about = array_filter([($message['missed_web'] ?? false) ? __('Could not search the web') : null, $showModel ? $message['model'] ?? null : null, $showUsage && ($message['tokens'] ?? 0) ? __(':count tokens', ['count' => \Illuminate\Support\Number::format($message['tokens'])]) : null]))
                             <small class="sla-about"><bdi>{!! implode('</bdi> · <bdi>', array_map(e(...), $about)) !!}</bdi></small>
                         @endif
                     </div>
