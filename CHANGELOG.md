@@ -2,6 +2,14 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.12.0 - 2027-01-01
+
+### Added
+- With `->tavily()` a page is opened by your server first, and its links, social profiles, pictures and structured data are kept. Tavily left out links that are only an icon. It still reads the pages that need JavaScript.
+- An address stays known for the rest of the chat, and the pages it links to on the same site can be read too.
+- `Web::picture()` for your own tools: a picture of a page that was read.
+- Settings of the chat: one key is enough for all the models of a provider.
+
 ## v0.11.1 - 2027-01-01
 
 ### Added

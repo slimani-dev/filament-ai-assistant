@@ -124,7 +124,8 @@ Some models have no search, and some plans refuse it. Then let [Tavily](https://
 
 - It works with every model that can use tools, and `max` (searches in one answer), `allow` and `country` apply to all of them.
 - The user can name a site: “look on example.com for …” searches only there.
-- The assistant can also read a page: one it found, or an address the user wrote. With `fetch: true` any address, see above.
+- The assistant can also read a page: one it found, an address the user wrote, or a page of the same site linked there. Your server opens it and keeps its links, social profiles, pictures and the data it gives to search engines, so “complete my profile from example.com” works. Private addresses are refused. Tavily reads the pages that need JavaScript.
+- For a picture in a file field, write a tool: `app(Web::class)->picture($url)` gives the contents of a picture of a page that was read, and `PageTools::set()` puts what you saved in the field. With `fetch: true` any address, see above.
 - A key is free for a number of searches each month. Without one Tavily takes only a few requests from each internet address, and may refuse the first one where many share it.
 - With `settings()` the key can be put in the settings of the chat instead.
 - What is searched is sent to Tavily.

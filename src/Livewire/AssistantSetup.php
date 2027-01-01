@@ -138,9 +138,9 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                 TextInput::make('url')->label(__('Address'))->url()->startsWith(['https://', 'http://'])->maxLength(500)->live(onBlur: true)->placeholder('https://…/v1')
                     ->required()->visible(fn (Get $get): bool => $get('provider') === 'openai-compatible'),
                 TextInput::make('key')->label(__('API key'))->password()->autocomplete('new-password')->maxLength(500)->live(onBlur: true)
-                    ->required(fn (Get $get): bool => ! $get('has_key') && ($own || ! in_array($get('provider'), ['openai-compatible', null], true) && blank(config("ai.providers.{$get('provider')}.key"))))
+                    ->required(fn (Get $get): bool => ! $get('has_key') && ! $this->sharesKey($for, $get('provider')) && ! $this->keepsKey($for, $get('id'), $get('provider')) && ($own || ! in_array($get('provider'), ['openai-compatible', null], true) && blank(config("ai.providers.{$get('provider')}.key"))))
                     ->placeholder(fn (Get $get): ?string => $get('has_key') ? __('Saved. Type here to replace it') : null)
-                    ->helperText(fn (Get $get): string => ! $own && ! $get('has_key') && $get('provider') !== 'openai-compatible' && filled(config("ai.providers.{$get('provider')}.key")) ? __('Without one, the key of the application is used.') : __('Kept encrypted and never shown again.')),
+                    ->helperText(fn (Get $get): string => ! $get('has_key') && blank($get('key')) && $this->sharesKey($for, $get('provider')) ? __('Without one, the key of your other :provider model is used.', ['provider' => $names[$get('provider')]]) : (! $own && ! $get('has_key') && $get('provider') !== 'openai-compatible' && filled(config("ai.providers.{$get('provider')}.key")) ? __('Without one, the key of the application is used.') : __('Kept encrypted and never shown again.'))),
                 Select::make('model')->label(__('Model'))->native(false)->searchable()->placeholder(__('The usual one of the provider'))
                     ->required(fn (Get $get): bool => $get('provider') === 'openai-compatible')
                     ->options(fn (Get $get): array => $this->modelNames($for, $get))
@@ -230,7 +230,8 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             return [];
         }
 
-        $key = trim((string) $get('key')) ?: $this->savedKey($for, ['id' => $get('id'), 'provider' => $provider, 'url' => $url]);
+        $key = trim((string) $get('key')) ?: $this->savedKey($for, ['id' => $get('id'), 'provider' => $provider, 'url' => $url])
+            ?? ($url === null ? trim((string) Settings::keyOf($this->data[$for]['models'] ?? [], $provider)) ?: Settings::keyOf($this->saved($for), $provider) : null);
 
         if (blank($key) && $url === null && ($for === 'mine' || blank(config("ai.providers.{$provider}.key")))) {
             return [];
@@ -241,6 +242,29 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         return array_combine($models, $models);
     }
 
+    /** Another model of this provider has a key: one is enough. */
+    private function sharesKey(string $for, ?string $provider): bool
+    {
+        return $provider !== 'openai-compatible' && collect($this->data[$for]['models'] ?? [])
+            ->contains(fn (array $row): bool => ($row['provider'] ?? null) === $provider && (filled($row['key'] ?? null) || ($row['has_key'] ?? false)));
+    }
+
+    /** It was saved beside one that had the key. */
+    private function keepsKey(string $for, ?string $id, ?string $provider): bool
+    {
+        $saved = $this->saved($for);
+
+        return $id !== null && collect($saved)->contains(fn (array $row): bool => $row['id'] === $id && $row['provider'] === $provider) && Settings::keyOf($saved, (string) $provider) !== null;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function saved(string $for): array
+    {
+        $settings = app(Settings::class);
+
+        return ($for === 'mine' ? $settings->personal() : $settings->shared())['models'] ?? [];
+    }
+
     /**
      * Only for the provider and the host it was given for.
      *
@@ -248,8 +272,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
      */
     private function savedKey(string $for, array $row): ?string
     {
-        $settings = app(Settings::class);
-        $old = collect(($for === 'mine' ? $settings->personal() : $settings->shared())['models'] ?? [])->firstWhere('id', $row['id'] ?? null);
+        $old = collect($this->saved($for))->firstWhere('id', $row['id'] ?? null);
 
         return $old !== null && $old['provider'] === $row['provider'] && self::sameHost($old['url'] ?? null, $row['url'] ?? null) ? $old['key'] : null;
     }
@@ -298,10 +321,6 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             $url = $row['provider'] === 'openai-compatible' ? rtrim((string) $row['url'], '/') : null;
             $key = $typed ?: $this->savedKey($for, [...$row, 'url' => $url]);
 
-            if ($for === 'mine' && blank($key)) {
-                throw ValidationException::withMessages(["data.mine.models.{$index}.key" => __('Your own key is needed here.')]);
-            }
-
             // One that was just typed: does the provider take it?
             if ($typed !== '') {
                 try {
@@ -311,10 +330,26 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                 }
             }
 
-            $models[] = ['id' => $row['id'] ?? (string) Str::ulid(), 'provider' => $row['provider'], 'model' => $row['model'] ?? null, 'key' => $key, 'url' => $url];
+            $models[$index] = ['id' => $row['id'] ?? (string) Str::ulid(), 'provider' => $row['provider'], 'model' => $row['model'] ?? null, 'key' => $key, 'url' => $url];
         }
 
-        return $models;
+        foreach ($models as $index => $model) {
+            if (filled($model['key']) || $model['url'] !== null || Settings::keyOf($models, $model['provider']) !== null) {
+                continue;
+            }
+
+            // The one that had the key for both was taken away: this one keeps it.
+            $key = $this->keepsKey($for, $model['id'], $model['provider']) && ($for === 'mine' || blank(config("ai.providers.{$model['provider']}.key"))) ? Settings::keyOf($this->saved($for), $model['provider']) : null;
+
+            // What the browser says about saved keys counts for nothing.
+            if ($for === 'mine' && blank($key)) {
+                throw ValidationException::withMessages(["data.mine.models.{$index}.key" => __('Your own key is needed here.')]);
+            }
+
+            $models[$index]['key'] = $key;
+        }
+
+        return array_values($models);
     }
 
     /**

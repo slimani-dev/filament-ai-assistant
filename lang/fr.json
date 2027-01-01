@@ -154,5 +154,6 @@
     "Could not reach the web": "Web inaccessible",
     "Web": "Web",
     "Tavily key": "Clé Tavily",
-    "For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.": "Pour chercher sur le web. tavily.com en donne une gratuitement ; sans elle, seules quelques recherches marchent. Ce qui est cherché est envoyé à Tavily."
+    "For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.": "Pour chercher sur le web. tavily.com en donne une gratuitement ; sans elle, seules quelques recherches marchent. Ce qui est cherché est envoyé à Tavily.",
+    "Without one, the key of your other :provider model is used.": "Sans clé, celle de votre autre modèle :provider est utilisée."
 }

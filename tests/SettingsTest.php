@@ -121,3 +121,23 @@ it('reads a pasted skill file, and saves a server that does not answer', functio
     expect(app(Settings::class)->shared()['skills'][0])->toMatchArray(['name' => 'refunds', 'description' => 'When money goes back', 'instructions' => 'Ask for the order.'])
         ->and(app(Settings::class)->shared()['servers'][0]['tools'])->toBe([]);
 });
+
+it('needs one key for all the models of a provider, in the order given', function () {
+    Livewire::test(AssistantSetup::class)->set('data.shared.models', [
+        ['provider' => 'mistral', 'model' => 'large', 'key' => 'one-key'], ['provider' => 'mistral', 'model' => 'small', 'key' => null],
+    ])->call('save')->assertHasNoErrors()->assertDontSee('one-key');
+    ($this->fresh)();
+    Livewire::test(AssistantSetup::class)->call('save')->assertHasNoErrors();
+    ($this->fresh)();
+
+    expect(array_map(fn ($model): array => [$model->model, $model->hasKey()], AssistantPlugin::get()->getModels()))->toBe([['large', true], ['small', true], [null, true]]);
+
+    // Without the one that had it.
+    $setup = Livewire::test(AssistantSetup::class);
+    $setup->set('data.shared.models', array_slice($setup->get('data.shared.models'), 1))->call('save')->assertHasNoErrors();
+    ($this->fresh)();
+    expect(app(Settings::class)->shared()['models'])->toHaveCount(1)->and(app(Settings::class)->shared()['models'][0])->toMatchArray(['model' => 'small', 'key' => 'one-key']);
+
+    // Never to another provider.
+    Livewire::test(AssistantSetup::class)->set('data.shared.models', [['provider' => 'mistral', 'key' => 'one-key'], ['provider' => 'groq', 'key' => null]])->call('save')->assertHasErrors();
+});

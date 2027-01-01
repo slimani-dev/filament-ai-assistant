@@ -8,11 +8,14 @@ use Slimani\AiAssistant\Ai\PanelAgent;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\Livewire\AssistantPanel;
 use Slimani\AiAssistant\Livewire\AssistantSetup;
+use Slimani\AiAssistant\Support\PageReader;
 use Slimani\AiAssistant\Support\Settings;
 use Slimani\AiAssistant\Support\Web;
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    // Not reachable from here: Tavily reads them.
+    PageReader::$resolveUsing = fn (string $host): array => [];
 });
 
 function found(string ...$urls): array
@@ -95,4 +98,52 @@ it('searches one site when the user names it', function () {
         ->and($web->read('https://private.test'))->toHaveKey('error')->and($web->read('https://bank.dz/?data=secret'))->toHaveKey('error')
         ->and((new Web('k', allow: ['ok.test']))->search('x', 'notok.test'))->toHaveKey('error');
     Http::assertSent(fn (Request $request): bool => ($request['include_domains'] ?? null) === ['aps.dz']);
+});
+
+function site(): string
+{
+    return '<html><head><title>Sara &amp; co</title><meta name="description" content="A journalist"><meta property="og:image" content="/me.png">'
+        .'<script type="application/ld+json">{"@type":"Person","name":"Sara"}</script><script>var secret = 1</script></head><body><h1>سارة</h1><p>'.str_repeat('Writes about culture. ', 20).'</p>'
+        .'<a href="https://www.facebook.com/sara"><i class="icon"></i></a><a href="https://facebook.com/sharer/sharer.php?u=x">Share</a><a href="/cv" aria-label="My CV"></a><a href="https://other.test/x">Other</a><a href="javascript:alert(1)">No</a></body></html>';
+}
+
+it('keeps the links, profiles, pictures and data of a page', function () {
+    PageReader::$resolveUsing = fn (string $host): array => ['93.184.216.34'];
+    $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+    Http::fake(['sara.test/me.png' => Http::response($png, 200, ['Content-Type' => 'image/png']), 'sara.test*' => Http::response(site(), 200, ['Content-Type' => 'text/html'])]);
+    $web = new Web(message: 'complete my profile from sara.test');
+    $page = $web->read('sara.test');
+
+    expect($page)->toMatchArray(['title' => 'Sara & co', 'profiles' => ['https://www.facebook.com/sara'], 'data' => '{"@type":"Person","name":"Sara"}'])
+        ->and($page['text'])->toContain('A journalist', 'سارة', 'Writes about culture.')->not->toContain('secret')
+        ->and($page['links'])->toContain(['text' => 'My CV', 'url' => 'https://sara.test/cv'])->and(array_column($page['links'], 'url'))->not->toContain('javascript:alert(1)')
+        ->and($page['pictures'][0]['url'])->toBe('https://sara.test/me.png')
+        ->and($web->read('https://sara.test/cv'))->toHaveKey('text')->and($web->read('https://other.test/x'))->toHaveKey('error')
+        ->and($web->picture('https://sara.test/me.png'))->toMatchArray(['mime' => 'image/png', 'name' => 'me.png'])
+        ->and($web->picture('https://sara.test/other.png'))->toBeNull();
+    Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), 'tavily'));
+});
+
+it('never opens a private address, also after a redirect', function (string $url, array $addresses) {
+    PageReader::$resolveUsing = fn (string $host): array => $host === 'inside.test' ? ['10.0.0.5'] : $addresses;
+    Http::fake(['moved.test*' => Http::response('', 302, ['Location' => 'http://inside.test/admin']), '*' => Http::response(site(), 200, ['Content-Type' => 'text/html'])]);
+
+    expect((new PageReader(fn (): bool => true))->page($url))->toBeNull();
+    Http::assertNotSent(fn (Request $request): bool => ! str_contains($request->url(), 'moved.test'));
+})->with([
+    ['https://a.test', ['127.0.0.1']], ['https://a.test', ['93.184.216.34', '192.168.1.1']], ['https://a.test', ['169.254.169.254']], ['https://a.test', ['100.64.0.1']],
+    ['https://a.test', ['::1']], ['https://a.test', ['::ffff:10.0.0.1']], ['https://a.test', ['fd00::1']],
+    ['http://127.0.0.1', ['93.184.216.34']], ['http://localhost', ['93.184.216.34']], ['http://a.test:6379', ['93.184.216.34']], ['https://moved.test', ['93.184.216.34']],
+]);
+
+it('remembers the site named earlier in the chat', function () {
+    PageReader::$resolveUsing = fn (string $host): array => ['93.184.216.34'];
+    Http::fake(['sara.test*' => Http::response(site(), 200, ['Content-Type' => 'text/html'])]);
+    AssistantPlugin::get()->webSearch()->tavily();
+    PanelAgent::fake(['Which fields?', new ToolCall('a', 'read_web_page', ['url' => 'https://sara.test']), 'Found Facebook.', new ToolCall('b', 'read_web_page', ['url' => 'https://sara.test']), 'Refused.']);
+
+    Livewire::test(AssistantPanel::class)->call('ask', 'use sara.test')->call('poll')->call('ask', 'and my facebook')->call('poll')->assertSee('Found Facebook.');
+    Http::assertSentCount(1);
+    Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'hi')->call('poll')->assertSee('Refused.');
+    Http::assertSentCount(1);
 });

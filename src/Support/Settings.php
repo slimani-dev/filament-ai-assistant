@@ -67,12 +67,24 @@ class Settings
      */
     public static function models(array $settings): array
     {
-        return array_values(array_map(function (array $row): AiModel {
+        return array_values(array_map(function (array $row) use ($settings): AiModel {
             $model = AiModel::make($row['provider'], $row['model'] ?? null)->url($row['url'] ?? null);
 
-            // Without one of its own it uses the key of config/ai.php.
-            return blank($row['key'] ?? null) ? $model : $model->key($row['key']);
+            // Without one of its own it uses the key of another model of this provider, then the one of config/ai.php.
+            $key = ($row['key'] ?? null) ?: (blank($row['url'] ?? null) ? self::keyOf($settings['models'], $row['provider']) : null);
+
+            return blank($key) ? $model : $model->key($key);
         }, $settings['models'] ?? []));
+    }
+
+    /**
+     * The key given with any model of this provider.
+     *
+     * @param  array<array-key, array<string, mixed>>  $rows
+     */
+    public static function keyOf(array $rows, string $provider): ?string
+    {
+        return collect($rows)->first(fn (array $row): bool => ($row['provider'] ?? null) === $provider && blank($row['url'] ?? null) && filled($row['key'] ?? null))['key'] ?? null;
     }
 
     /** @return list<Skill> */

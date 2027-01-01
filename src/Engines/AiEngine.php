@@ -107,6 +107,7 @@ class AiEngine implements Deferred, Engine, Limited
 
     public function delete(string $conversation): void
     {
+        Cache::forget(self::memory(self::owner(), $conversation).'.sites');
         $id = Cache::pull(self::memory(self::owner(), $conversation));
         $stored = $id === null ? null : Conversation::query()->find($id);
 

@@ -102,8 +102,14 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
 
             // After a yes the message is the one it was asked for.
             $this->approved === null ? $answer->update(['message' => $this->message]) : $this->message = (string) $answer->get('message');
-            $web = AssistantPlugin::get()->getWeb($this->message);
-            $web === null || app()->instance(Web::class, $web);
+            // "And my photo": of the site named a message earlier.
+            $sites = AiEngine::memory($this->owner, (string) $answer->get('conversation')).'.sites';
+            $web = AssistantPlugin::get()->getWeb(implode(' ', [...Cache::get($sites, []), $this->message]));
+
+            if ($web !== null) {
+                app()->instance(Web::class, $web);
+                $web->addresses() === [] || Cache::put($sites, array_slice(array_values(array_unique($web->addresses())), -20), now()->addDay());
+            }
 
             try {
                 $this->ask($answer);

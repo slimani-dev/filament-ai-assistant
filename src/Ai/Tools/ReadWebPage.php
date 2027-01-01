@@ -18,7 +18,7 @@ class ReadWebPage implements Tool
 
     public function description(): string
     {
-        return 'Reads the text of one web page: one that search_web found, or an address the user wrote.';
+        return 'Reads one web page: one that search_web found, an address the user wrote, or a page of the same site linked there. Returns its text, the social profiles it links to, its links, pictures and the data it gives to search engines.';
     }
 
     public function schema(JsonSchema $schema): array
