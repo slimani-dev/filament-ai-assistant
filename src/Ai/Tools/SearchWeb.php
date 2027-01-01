@@ -23,11 +23,14 @@ class SearchWeb implements Tool
 
     public function schema(JsonSchema $schema): array
     {
-        return ['query' => $schema->string()->description('What to search for, in a few words. Never names of clients, amounts, emails or other private data.')->required()];
+        return [
+            'query' => $schema->string()->description('What to search for, in a few words. Never names of clients, amounts, emails or other private data.')->required(),
+            'site' => $schema->string()->description('Only on this site, such as example.com. When the user names one.'),
+        ];
     }
 
     public function handle(Request $request): string
     {
-        return (string) json_encode($this->web->search((string) $request['query']), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        return (string) json_encode($this->web->search((string) $request['query'], isset($request['site']) ? (string) $request['site'] : null), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 }

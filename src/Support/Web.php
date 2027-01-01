@@ -35,11 +35,28 @@ class Web
     {
         preg_match_all('~https?://[^\s<>"\'«»]+~iu', $message, $matches);
         $this->given = array_map(fn (string $url): string => self::normal(rtrim($url, '.,;:!?)]}،؛؟')), $matches[0]);
+
+        // Also "look on example.com", but not the end of an email address.
+        preg_match_all('~(?<![\w@/.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}(?![\w@-])(?:/[^\s<>"\'«»]*)?~iu', $message, $matches);
+
+        foreach ($matches[0] as $url) {
+            $this->given[] = self::normal('https://'.rtrim($url, '.,;:!?)]}،؛؟'));
+        }
     }
 
-    /** @return array<string, mixed> */
-    public function search(string $query): array
+    /**
+     * @param  ?string  $site  only there, such as example.com
+     * @return array<string, mixed>
+     */
+    public function search(string $query, ?string $site = null): array
     {
+        $site = blank($site) ? null : Str::lower((string) parse_url(Str::start(preg_replace('~^https?://~i', '', trim($site)), 'https://'), PHP_URL_HOST));
+
+        if ($site !== null && ! $this->allows("https://{$site}")) {
+            return ['error' => 'This site cannot be searched: '.($this->allow === [] ? 'give its address, such as example.com.' : 'only '.implode(', ', $this->allow).'.')];
+        }
+
+        $site = $site === null ? null : Str::chopStart($site, 'www.');
         $query = Str::limit(Str::squish($query), 380, '');
 
         if ($query === '') {
@@ -52,7 +69,7 @@ class Web
 
         $this->searches++;
         $answer = $this->post('search', array_filter([
-            'query' => $query, 'max_results' => 5, 'search_depth' => 'basic', 'include_domains' => $this->allow,
+            'query' => $query, 'max_results' => 5, 'search_depth' => 'basic', 'include_domains' => $site === null ? $this->allow : [$site],
             // By its English name, in small letters.
             'country' => $this->country === null ? null : Str::lower((string) (locale_get_display_region('-'.$this->country, 'en') ?: '')),
         ]));
@@ -61,7 +78,7 @@ class Web
             return $answer;
         }
 
-        $results = collect($answer['results'] ?? [])->filter(fn (mixed $result): bool => is_array($result) && $this->allows((string) ($result['url'] ?? '')))->values();
+        $results = collect($answer['results'] ?? [])->filter(fn (mixed $result): bool => is_array($result) && $this->allows((string) ($result['url'] ?? ''), $site))->values();
 
         foreach ($results as $result) {
             $this->found[self::normal($result['url'])] = ['url' => $result['url'], 'title' => $result['title'] ?? null];
@@ -76,6 +93,8 @@ class Web
     public function read(string $url): array
     {
         $url = trim($url);
+        // As people write it: example.com.
+        $url = preg_match('~^[a-z][a-z0-9+.-]*:~i', $url) === 1 ? $url : 'https://'.$url;
 
         if (! $this->allows($url)) {
             return ['error' => 'This page cannot be read: '.($this->allow === [] ? 'it is not a web address.' : 'only '.implode(', ', $this->allow).'.')];
@@ -138,7 +157,7 @@ class Web
 
         $this->failed = true;
 
-        return ['error' => "The web could not be searched: {$problem} Say so first. Never give what you remember as if you had found it, and say that it may be out of date."];
+        return ['error' => "The web could not be reached: {$problem} Say so first. Never give what you remember as if you had found it, and say that it may be out of date."];
     }
 
     /** Not asked again with every message while it refuses. */
@@ -156,17 +175,19 @@ class Web
         return $problem;
     }
 
-    private function allows(string $url): bool
+    private function allows(string $url, ?string $site = null): bool
     {
         $parts = parse_url($url);
         $host = Str::lower((string) ($parts['host'] ?? ''));
+        $sites = $site === null ? $this->allow : [$site];
 
         return $host !== '' && in_array(Str::lower($parts['scheme'] ?? ''), ['http', 'https'], true) && ! isset($parts['user'])
-            && ($this->allow === [] || collect($this->allow)->contains(fn (string $site): bool => $host === Str::lower($site) || str_ends_with($host, '.'.Str::lower($site))));
+            && ($sites === [] || collect($sites)->contains(fn (string $site): bool => $host === Str::lower($site) || str_ends_with($host, '.'.Str::lower($site))));
     }
 
     private static function normal(string $url): string
     {
-        return rtrim(Str::before($url, '#'), '/');
+        // Arabic addresses are written in two ways, and people leave out the start.
+        return rtrim(rawurldecode((string) preg_replace('~^https?://(www\.)?~i', '', Str::before($url, '#'))), '/');
     }
 }

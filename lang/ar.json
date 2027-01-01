@@ -151,7 +151,7 @@
     "Without one, the key of the application is used.": "بدون مفتاح، يستعمل مفتاح التطبيق.",
     "Your own key is needed here.": "يلزم مفتاحك الخاص هنا.",
     "Your own keys, used first and only for you.": "مفاتيحك الخاصة، تستعمل أولا ولك وحدك.",
-    "Could not search the web": "تعذر البحث في الويب",
+    "Could not reach the web": "تعذر الوصول إلى الويب",
     "Web": "الويب",
     "Tavily key": "مفتاح Tavily",
     "For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.": "للبحث في الويب. يمنحه tavily.com مجانا، وبدونه لا يعمل إلا عدد قليل من عمليات البحث. ما يبحث عنه يرسل إلى Tavily."

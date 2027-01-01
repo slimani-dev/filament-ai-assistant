@@ -2,6 +2,16 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.11.1 - 2027-01-01
+
+### Added
+- With `->tavily()` the user can name a site, and the assistant searches only there.
+
+### Fixed
+- An address the user wrote without `https://` or `www.` could not be read.
+- The chat says “Could not reach the web”: it may be a page that could not be opened, not only a search.
+- With web search on, the reminder to answer in the language of the user was no longer the last one.
+
 ## v0.11.0 - 2027-01-01
 
 ### Added

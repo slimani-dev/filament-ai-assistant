@@ -112,7 +112,7 @@ The provider of the model does the search, and the sources are shown as links un
 - Other providers, and the Gemma models, answer without searching.
 - With `allow`, a provider that cannot keep to the list does not search at all.
 - `fetch: true` also lets the model open a page by its address. An address can carry data out of your application, so use it together with `allow`.
-- Searches are billed by the provider, apart from the tokens, and some plans have none. When only the search is refused, the assistant answers without it, the chat says “Could not search the web”, and a warning is logged.
+- Searches are billed by the provider, apart from the tokens, and some plans have none. When only the search is refused, the assistant answers without it, the chat says “Could not reach the web”, and a warning is logged.
 
 #### With any model
 
@@ -123,6 +123,7 @@ Some models have no search, and some plans refuse it. Then let [Tavily](https://
 ```
 
 - It works with every model that can use tools, and `max` (searches in one answer), `allow` and `country` apply to all of them.
+- The user can name a site: “look on example.com for …” searches only there.
 - The assistant can also read a page: one it found, or an address the user wrote. With `fetch: true` any address, see above.
 - A key is free for a number of searches each month. Without one Tavily takes only a few requests from each internet address, and may refuse the first one where many share it.
 - With `settings()` the key can be put in the settings of the chat instead.

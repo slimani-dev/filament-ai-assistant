@@ -108,7 +108,7 @@ it('answers without the web when only the search is refused', function () {
         ? Http::response(['error' => ['message' => 'no search on this plan']], 429, ['Retry-After' => '30'])
         : Http::response(['id' => 'r', 'object' => 'response', 'status' => 'completed', 'model' => 'gpt-x', 'output' => [['type' => 'message', 'id' => 'm', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'From what I know.', 'annotations' => []]]]], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]));
 
-    $panel = Livewire::test(AssistantPanel::class)->call('ask', 'news?')->call('poll')->assertSee('From what I know.')->assertSee('Could not search the web');
+    $panel = Livewire::test(AssistantPanel::class)->call('ask', 'news?')->call('poll')->assertSee('From what I know.')->assertSee('Could not reach the web');
     expect(Http::recorded()->last()[0]->body())->toContain('You cannot search the web for this answer');
     expect(Http::recorded())->toHaveCount(2);
     // Not tried again with every message.
@@ -117,7 +117,7 @@ it('answers without the web when only the search is refused', function () {
 
     // Nothing to say when the search is off.
     AssistantPlugin::get()->webSearch(false);
-    Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'hi')->call('poll')->assertSee('From what I know.')->assertDontSee('Could not search the web');
+    Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'hi')->call('poll')->assertSee('From what I know.')->assertDontSee('Could not reach the web');
     expect(Http::recorded()->last()[0]->body())->not->toContain('You cannot search the web');
 });
 
@@ -147,7 +147,7 @@ it('keeps the sources of every step', function () {
         ->push($answer([$text('First', 'https://one.test/a'), ['type' => 'function_call', 'id' => 'f', 'call_id' => 'c1', 'name' => 'CountTickets', 'arguments' => '{}', 'status' => 'completed']]))
         ->push($answer([$text('Second', 'https://two.test/b')]));
 
-    Livewire::test(AssistantPanel::class)->call('ask', 'look')->call('poll')->assertSee('https://one.test/a')->assertSee('https://two.test/b')->assertSee('From the web')->assertDontSee('Could not search the web');
+    Livewire::test(AssistantPanel::class)->call('ask', 'look')->call('poll')->assertSee('https://one.test/a')->assertSee('https://two.test/b')->assertSee('From the web')->assertDontSee('Could not reach the web');
 });
 
 it('shows what is left and when it comes back', function () {

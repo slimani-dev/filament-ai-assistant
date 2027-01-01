@@ -26,7 +26,7 @@ it('searches with any model and shows the sources', function () {
     PanelAgent::fake([new ToolCall('c1', 'search_web', ['query' => 'laravel version']), new ToolCall('c2', 'read_web_page', ['url' => 'https://laravel.com/docs']), 'Laravel 13.']);
 
     Livewire::test(AssistantPanel::class)->call('ask', 'which version?')->call('poll')->assertSee('Laravel 13.')
-        ->assertSee('https://laravel.com/docs')->assertDontSee('evil.test')->assertDontSee('notlaravel.com')->assertDontSee('Could not search');
+        ->assertSee('https://laravel.com/docs')->assertDontSee('evil.test')->assertDontSee('notlaravel.com')->assertDontSee('Could not reach the web');
     Http::assertSentInOrder([
         fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer the-key') && $request['include_domains'] === ['laravel.com'] && $request['country'] === 'algeria',
         fn (Request $request): bool => $request['urls'] === ['https://laravel.com/docs'],
@@ -51,7 +51,7 @@ it('says so when it is refused, and does not ask again until later', function ()
     AssistantPlugin::get()->webSearch()->tavily();
     $calls = [new ToolCall('c1', 'search_web', ['query' => 'news']), 'I could not search.'];
     PanelAgent::fake([...$calls, ...$calls, ...$calls, 'Hello.']);
-    $ask = fn () => Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'news?')->call('poll')->assertSee('Could not search the web');
+    $ask = fn () => Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'news?')->call('poll')->assertSee('Could not reach the web');
 
     $ask();
     $ask();
@@ -62,7 +62,7 @@ it('says so when it is refused, and does not ask again until later', function ()
     Http::assertSentCount(2);
 
     // Nothing was searched: nothing to say.
-    Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'hi')->call('poll')->assertSee('Hello.')->assertDontSee('Could not search the web');
+    Livewire::test(AssistantPanel::class)->call('start')->call('ask', 'hi')->call('poll')->assertSee('Hello.')->assertDontSee('Could not reach the web');
 });
 
 it('stops after the searches of one answer', function () {
@@ -83,4 +83,16 @@ it('uses the key of the settings first, and never shows it', function () {
     AssistantPlugin::get()->getWeb()->search('x');
     Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer typed-key'));
     expect(AssistantPlugin::get()->webSearch(false)->getWeb())->toBeNull();
+});
+
+it('searches one site when the user names it', function () {
+    Http::fake(['api.tavily.com/search' => Http::response(found('https://www.aps.dz/%D8%A7/1', 'https://other.test/a')), 'api.tavily.com/extract' => Http::response(['results' => [['raw_content' => 'Text']]])]);
+    $web = new Web('k', message: 'Look on aps.dz, or bank.dz/rates. Mine is me@private.test');
+
+    expect(array_column($web->search('news', 'https://www.aps.dz/')['results'], 'url'))->toBe(['https://www.aps.dz/%D8%A7/1'])
+        ->and($web->read('https://www.aps.dz/ا/1'))->toHaveKey('text')
+        ->and($web->read('aps.dz'))->toHaveKey('text')->and($web->read('https://www.aps.dz/'))->toHaveKey('text')->and($web->read('javascript:alert(1)'))->toHaveKey('error')->and($web->read('https://bank.dz/rates'))->toHaveKey('text')
+        ->and($web->read('https://private.test'))->toHaveKey('error')->and($web->read('https://bank.dz/?data=secret'))->toHaveKey('error')
+        ->and((new Web('k', allow: ['ok.test']))->search('x', 'notok.test'))->toHaveKey('error');
+    Http::assertSent(fn (Request $request): bool => ($request['include_domains'] ?? null) === ['aps.dz']);
 });

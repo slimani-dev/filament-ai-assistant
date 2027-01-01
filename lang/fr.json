@@ -151,7 +151,7 @@
     "Without one, the key of the application is used.": "Sans clé, celle de l’application est utilisée.",
     "Your own key is needed here.": "Il faut votre propre clé ici.",
     "Your own keys, used first and only for you.": "Vos propres clés, utilisées en premier et seulement pour vous.",
-    "Could not search the web": "Recherche sur le web impossible",
+    "Could not reach the web": "Web inaccessible",
     "Web": "Web",
     "Tavily key": "Clé Tavily",
     "For searching the web. tavily.com gives one for free; without it only a few searches work. What is searched is sent to Tavily.": "Pour chercher sur le web. tavily.com en donne une gratuitement ; sans elle, seules quelques recherches marchent. Ce qui est cherché est envoyé à Tavily."
