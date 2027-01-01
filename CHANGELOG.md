@@ -2,6 +2,18 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.10.0 - 2027-01-01
+
+Run `php artisan migrate` and `php artisan filament:assets` after the update.
+
+### Added
+- `->settings()` comes with a screen of its own, behind the gear of the chat: models in order with their keys, MCP servers (with `laravel/mcp`), skills and instructions. Give a closure to say who may change them.
+- `->settings(personal: true)`: each user can add keys and instructions of their own, used for them only and before the others.
+- `AiModel::url()`: another address of the same kind of API.
+
+### Changed
+- `->settings()` takes a boolean or a closure too. A Livewire component of your own works as before.
+
 ## v0.9.0 - 2027-01-01
 
 ### Added

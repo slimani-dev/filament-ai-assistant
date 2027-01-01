@@ -19,6 +19,7 @@ An AI assistant that sits beside your Filament pages. It sees what is on the scr
 - **Knows the rest of the panel**: it reads or opens any resource, with the permissions of the user.
 - **Searches the web** when you allow it, and shows where an answer comes from.
 - **Goes on with another model** when the first is at its limit or down, and can use a key of each user.
+- **Settings in the chat**: models and keys, MCP servers, skills and instructions, for everyone and for each user.
 - **Uses your own tools**, and asks the user first for the ones that need a yes.
 - Files (pictures, PDF, text), several chats, a resizable panel, dark mode, mobile, English, French and Arabic (right to left).
 
@@ -83,7 +84,7 @@ AssistantPlugin::make()
     ->showLimits()                                        // under the text box: messages left, and when they come back
     ->disclaimer('AI can make mistakes.')                 // your own words under the text box, or false for none
     ->suggestions(fn (?OpenPage $page): ?array => null)   // see “Suggestions”
-    ->settings(MyAssistantSettings::class)                // a Livewire component behind a gear
+    ->settings(fn (): bool => auth()->user()->isAdmin())  // a gear with the settings, see “Settings in the chat”
     ->agent(MyAgent::class)                               // see "Your own agent"
     ->engine(MyEngine::class);                            // see "Your own engine"
 ```
@@ -130,6 +131,24 @@ use Slimani\AiAssistant\AiModel;
 - `label()` is shown by `showModel()` instead of the name of the model.
 - A model that reached its limit is not asked first again until the time its provider gave, or for a minute.
 - Another model takes over only before the first step is done. Later it could do something twice, so the answer stops and says so.
+
+### Settings in the chat
+
+A gear at the top of the chat, for what you would rather not put in code:
+
+```php
+->settings(fn (): bool => auth()->user()->isAdmin(), personal: true)
+```
+
+- **The first argument** says who sets things for everyone: the models in order with their keys, MCP servers, skills, and instructions. These people decide what the assistant is told and which servers it talks to, so keep them few.
+- **`personal`** says who gets a tab of their own, for their own keys and instructions. They are used for that user only, before the models of everyone.
+- What is chosen there comes first, then the models in your code or `config/ai.php`.
+- With tenants, each tenant has its own settings.
+- MCP servers need `composer require laravel/mcp`. The assistant asks before it uses a tool that the server does not mark as read-only.
+
+Everything is kept encrypted in one table, and keys are never shown again. Run `php artisan migrate` to create it.
+
+For a screen of your own, give a Livewire component: `->settings(MyAssistantSettings::class)`.
 
 ### Suggestions
 

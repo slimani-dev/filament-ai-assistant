@@ -13,6 +13,8 @@ class AiModel
 
     private ?string $key = null;
 
+    private ?string $url = null;
+
     private ?string $label = null;
 
     private bool $webSearch;
@@ -33,6 +35,14 @@ class AiModel
     {
         $this->ownKey = true;
         $this->key = $key;
+
+        return $this;
+    }
+
+    /** Another address of the same kind of API. The key of config/ai.php is never sent there. */
+    public function url(?string $url): static
+    {
+        $this->url = $url;
 
         return $this;
     }
@@ -67,13 +77,20 @@ class AiModel
         return ! $this->ownKey || filled($this->key);
     }
 
+    /** Has a key of its own, or one in config/ai.php. */
+    public function hasKey(): bool
+    {
+        return $this->ownKey ? filled($this->key) : filled(config("ai.providers.{$this->provider}.key")) || in_array($this->provider, ['ollama', 'openai-compatible'], true);
+    }
+
     /** Registers it with laravel/ai and returns the name it has there. */
     public function register(): string
     {
         return Ai::build([
             ...['driver' => $this->provider],
             ...config("ai.providers.{$this->provider}") ?? [],
-            ...$this->ownKey ? ['key' => $this->key] : [],
+            ...filled($this->url) ? ['url' => $this->url] : [],
+            ...$this->ownKey || filled($this->url) ? ['key' => $this->key] : [],
             // Two models of one provider are two entries.
             'assistant_model' => $this->model,
         ])->name();

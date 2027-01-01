@@ -8,6 +8,8 @@ use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 use Slimani\AiAssistant\Commands\PruneFiles;
 use Slimani\AiAssistant\Livewire\AssistantPanel;
+use Slimani\AiAssistant\Livewire\AssistantSetup;
+use Slimani\AiAssistant\Support\Settings;
 
 class AssistantServiceProvider extends ServiceProvider
 {
@@ -16,12 +18,15 @@ class AssistantServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../config/filament-ai-assistant.php', 'filament-ai-assistant');
         // Not in boot(): a panel that translates a label before that has already loaded the language, without these texts.
         $this->loadJsonTranslationsFrom(__DIR__.'/../lang');
+        $this->app->scoped(Settings::class);
     }
 
     public function boot(): void
     {
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'filament-ai-assistant');
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
         Livewire::component('filament-ai-assistant-panel', AssistantPanel::class);
+        Livewire::component('filament-ai-assistant-setup', AssistantSetup::class);
         FilamentAsset::register([
             Css::make('assistant', __DIR__.'/../resources/css/assistant.css'),
         ], 'slimani/filament-ai-assistant');

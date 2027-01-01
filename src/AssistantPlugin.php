@@ -10,6 +10,7 @@ use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
 use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Providers\Provider;
 use Laravel\Ai\Providers\Tools\WebFetch;
 use Laravel\Ai\Providers\Tools\WebSearch;
 use Laravel\Ai\Skills\Skill;
@@ -18,6 +19,7 @@ use Slimani\AiAssistant\Ai\PanelAgent;
 use Slimani\AiAssistant\Engines\AiEngine;
 use Slimani\AiAssistant\Engines\Engine;
 use Slimani\AiAssistant\Support\OpenPage;
+use Slimani\AiAssistant\Support\Settings;
 
 class AssistantPlugin implements Plugin
 {
@@ -71,8 +73,10 @@ class AssistantPlugin implements Plugin
 
     protected bool|Closure $visible = true;
 
-    /** @var class-string<Component>|null */
-    protected ?string $settings = null;
+    /** @var class-string<Component>|bool|Closure */
+    protected string|bool|Closure $settings = false;
+
+    protected bool|Closure $personalSettings = false;
 
     public static function make(): static
     {
@@ -133,8 +137,10 @@ class AssistantPlugin implements Plugin
     /** @return array<array-key, mixed>|string|null */
     public function getProvider(): array|string|null
     {
-        if ($this->models !== null) {
-            return $this->registerModels();
+        $models = $this->getModels();
+
+        if ($models !== null) {
+            return $this->registerModels($models);
         }
 
         $provider = $this->evaluate($this->provider);
@@ -160,10 +166,32 @@ class AssistantPlugin implements Plugin
         return $this;
     }
 
-    /** @return list<AiModel>|null null when models() is not used */
+    /** @return list<AiModel>|null the user's own, then those of the settings, then yours; null when there is only provider() */
     public function getModels(): ?array
     {
-        return $this->models === null ? null : array_values(array_filter([...$this->evaluate($this->models)], fn (AiModel $model): bool => $model->isUsable()));
+        $chosen = array_values(array_filter([...Settings::models($this->personalSettings()), ...Settings::models($this->sharedSettings())], fn (AiModel $model): bool => $model->hasKey()));
+        $models = $this->models === null ? null : array_values(array_filter([...$this->evaluate($this->models)], fn (AiModel $model): bool => $model->isUsable()));
+
+        if ($chosen === []) {
+            return $models;
+        }
+
+        $models ??= array_values(collect(Provider::formatProviderAndModelList($this->evaluate($this->provider) ?? config('ai.default'), $this->getModel()))
+            ->map(fn (?string $model, string $provider): AiModel => AiModel::make($provider, $model))->all());
+
+        return [...$chosen, ...array_values(array_filter($models, fn (AiModel $model): bool => $model->hasKey()))];
+    }
+
+    /** @return array<string, mixed> */
+    protected function sharedSettings(): array
+    {
+        return $this->settings === false || is_string($this->settings) ? [] : app(Settings::class)->shared();
+    }
+
+    /** @return array<string, mixed> */
+    protected function personalSettings(): array
+    {
+        return $this->hasPersonalSettings() ? app(Settings::class)->personal() : [];
     }
 
     public function findModel(string $name): ?AiModel
@@ -171,12 +199,15 @@ class AssistantPlugin implements Plugin
         return $this->registered[$name] ?? null;
     }
 
-    /** @return array<string, ?string> */
-    protected function registerModels(): array
+    /**
+     * @param  list<AiModel>  $models
+     * @return array<string, ?string>
+     */
+    protected function registerModels(array $models): array
     {
         $this->registered = [];
 
-        foreach ($this->getModels() ?? [] as $model) {
+        foreach ($models as $model) {
             $this->registered[$model->register()] ??= $model;
         }
 
@@ -280,7 +311,11 @@ class AssistantPlugin implements Plugin
 
     public function getInstructions(): ?string
     {
-        return $this->evaluate($this->instructions);
+        return implode("\n\n", array_filter([
+            $this->evaluate($this->instructions),
+            filled($shared = $this->sharedSettings()['instructions'] ?? null) ? "Standing instructions for everyone:\n{$shared}" : null,
+            filled($own = $this->personalSettings()['instructions'] ?? null) ? "Standing instructions of this user, for their answers:\n{$own}" : null,
+        ])) ?: null;
     }
 
     /**
@@ -299,7 +334,8 @@ class AssistantPlugin implements Plugin
     public function getTools(): array
     {
         return collect($this->tools)->flatMap(fn (array|Closure $tools): array => [...$this->evaluate($tools)])
-            ->map(fn (object|string $tool): object => is_string($tool) ? app($tool) : $tool)->values()->all();
+            ->map(fn (object|string $tool): object => is_string($tool) ? app($tool) : $tool)
+            ->concat($this->sharedSettings() === [] ? [] : app(Settings::class)->tools())->values()->all();
     }
 
     /**
@@ -343,7 +379,7 @@ class AssistantPlugin implements Plugin
             $skills instanceof Closure => [...$this->evaluate($skills)],
             is_array($skills) => $skills,
             default => [$skills],
-        })->values()->all();
+        })->concat($this->sharedSettings() === [] ? [] : app(Settings::class)->skills())->values()->all();
     }
 
     /** The words on the button in the top bar. Give a closure to translate them. */
@@ -378,17 +414,37 @@ class AssistantPlugin implements Plugin
         return $this->dailyLimit;
     }
 
-    /** @param  class-string<Component>  $component  opened by the gear at the top of the chat */
-    public function settings(string $component): static
+    /**
+     * The gear at the top of the chat: models with their keys, MCP servers, skills and instructions.
+     *
+     * @param  class-string<Component>|bool|Closure  $settings  who sets them for everyone, or a Livewire component of your own
+     * @param  bool|Closure  $personal  who may add keys and instructions of their own, used for them only
+     */
+    public function settings(string|bool|Closure $settings = true, bool|Closure $personal = false): static
     {
-        $this->settings = $component;
+        $this->settings = $settings;
+        $this->personalSettings = $personal;
 
         return $this;
     }
 
+    public function managesSettings(): bool
+    {
+        return ! is_string($this->settings) && $this->evaluate($this->settings) === true;
+    }
+
+    public function hasPersonalSettings(): bool
+    {
+        return ! is_string($this->settings) && $this->evaluate($this->personalSettings) === true;
+    }
+
     public function getSettings(): ?string
     {
-        return $this->settings;
+        return match (true) {
+            is_string($this->settings) => $this->settings,
+            $this->managesSettings() || $this->hasPersonalSettings() => 'filament-ai-assistant-setup',
+            default => null,
+        };
     }
 
     public function visible(bool|Closure $condition = true): static
