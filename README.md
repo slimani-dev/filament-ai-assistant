@@ -191,6 +191,27 @@ What is set for everyone is the default. Each user can have their own beside it,
 
 Everything is kept encrypted in one table, and keys are never shown again. Run `php artisan migrate` to create it.
 
+Something else to set in your application? Add a tab. You keep what is entered:
+
+```php
+use Slimani\AiAssistant\SettingsTab;
+
+class SignatureTab extends SettingsTab
+{
+    public function label(): string { return 'Signature'; }
+
+    public function fields(): array { return [Textarea::make('text')->maxLength(500)]; }
+
+    public function fill(): array { return ['text' => app(MailSettings::class)->signature]; }
+
+    public function save(array $data): void { /* … or $this->refuse('text', 'Too long.') */ }
+}
+```
+
+```php
+->settingsTabs([SignatureTab::class])
+```
+
 For a screen of your own, give a Livewire component: `->settings(MyAssistantSettings::class)`.
 
 ### Telegram

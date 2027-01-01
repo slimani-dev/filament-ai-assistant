@@ -88,6 +88,13 @@ it('uses the key of the settings first, and never shows it', function () {
     expect(AssistantPlugin::get()->webSearch(false)->getWeb())->toBeNull();
 });
 
+it('refuses a key Tavily does not know', function () {
+    Http::fake(['api.tavily.com/usage' => Http::response([], 401)]);
+    AssistantPlugin::get()->settings()->webSearch()->tavily();
+    Livewire::test(AssistantSetup::class)->set('data.shared.tavily_key', 'bad-key')->call('save')->assertHasErrors('data.shared.tavily_key');
+    expect(app(Settings::class)->shared())->toBe([]);
+});
+
 it('searches one site when the user names it', function () {
     Http::fake(['api.tavily.com/search' => Http::response(found('https://www.aps.dz/%D8%A7/1', 'https://other.test/a')), 'api.tavily.com/extract' => Http::response(['results' => [['raw_content' => 'Text']]])]);
     $web = new Web('k', message: 'Look on aps.dz, or bank.dz/rates. Mine is me@private.test');

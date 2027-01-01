@@ -30,6 +30,16 @@ class Web
 
     private bool $failed = false;
 
+    /** False when Tavily refuses the key. Costs no search; when Tavily does not answer the key is taken as it is. */
+    public static function accepts(#[\SensitiveParameter] string $key): bool
+    {
+        try {
+            return ! in_array(Http::timeout(10)->acceptJson()->withToken($key)->get(self::API.'usage')->status(), [401, 403], true);
+        } catch (ConnectionException) {
+            return true;
+        }
+    }
+
     /**
      * @param  ?string  $key  without one Tavily takes a few requests from each address on the internet
      * @param  ?int  $max  searches in one answer

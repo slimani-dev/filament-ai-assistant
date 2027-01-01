@@ -58,6 +58,12 @@ class AssistantPlugin implements Plugin
 
     protected bool|Closure $telegram = false;
 
+    /** @var list<class-string<SettingsTab>> */
+    protected array $settingsTabs = [];
+
+    /** @var array<string, array{label: string, models: Closure}> */
+    protected array $engineProviders = [];
+
     protected bool|Closure $showModel = false;
 
     protected bool|Closure $showUsage = false;
@@ -520,6 +526,44 @@ class AssistantPlugin implements Plugin
     public function hasPersonalSettings(): bool
     {
         return $this->getPersonalSettings() !== [];
+    }
+
+    /**
+     * Tabs of your own in the settings of the chat.
+     *
+     * @param  list<class-string<SettingsTab>>  $tabs
+     */
+    public function settingsTabs(array $tabs): static
+    {
+        $this->settingsTabs = $tabs;
+
+        return $this;
+    }
+
+    /** @return array<string, SettingsTab> */
+    public function getSettingsTabs(): array
+    {
+        return collect($this->settingsTabs)->map(fn (string $tab): SettingsTab => app($tab))->filter(fn (SettingsTab $tab): bool => $tab->isVisible())
+            ->keyBy(fn (SettingsTab $tab): string => $tab->name())->all();
+    }
+
+    /**
+     * Something only your own engine() can answer with, offered among the models in the settings. Without a key.
+     * Your engine finds it in app(Settings::class)->shared()['models'].
+     *
+     * @param  Closure(): list<string>  $models  the names to choose from
+     */
+    public function engineProvider(string $name, string $label, Closure $models): static
+    {
+        $this->engineProviders[$name] = ['label' => $label, 'models' => $models];
+
+        return $this;
+    }
+
+    /** @return array<string, array{label: string, models: Closure}> */
+    public function getEngineProviders(): array
+    {
+        return $this->engineProviders;
     }
 
     /** @return list<SettingsPart> what the signed in user may have of their own */

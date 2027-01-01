@@ -177,7 +177,7 @@ class Settings
     }
 
     /** @param  array{url: string, token?: ?string}  $server */
-    private static function client(array $server, bool $public): Client
+    public static function client(array $server, bool $public = false): Client
     {
         $client = ($public ? new WebClient(new PublicTransport($server['url'])) : Client::web($server['url']))->withTimeout(20);
 

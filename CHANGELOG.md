@@ -2,6 +2,13 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.14.0 - 2027-01-01
+
+### Added
+- `->settingsTabs()`: tabs of your own in the settings of the chat.
+- `->engineProvider()`: what only your own engine can answer with, offered among the models in the settings.
+- A Tavily key is checked when it is saved. It costs no search.
+
 ## v0.13.0 - 2027-01-01
 
 ### Added

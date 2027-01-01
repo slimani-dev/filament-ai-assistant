@@ -75,6 +75,13 @@ Implement `Deferred` too, and return `Reply::pending($token)`. The chat asks `ch
 | `forget()` | a new conversation begins |
 | `delete($conversation)` | a chat was deleted |
 
+The settings of the chat work with your engine too: read them with `app(Settings::class)->shared()`. Something only your engine can answer with is offered there beside the models:
+
+```php
+->engine(MyEngine::class)->settings()
+->engineProvider('my-agent', 'My agent', fn (): array => ['small', 'large'])
+```
+
 Implement `Limited` for `->showLimits()`: `limits()` returns the messages left, the limit, and when they come back.
 
 `Slimani\AiAssistant\Engines\AiEngine` and `Jobs\AnswerMessage` are the complete example.

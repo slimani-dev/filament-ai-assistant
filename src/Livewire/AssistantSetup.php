@@ -36,7 +36,9 @@ use Slimani\AiAssistant\Chats\Telegram;
 use Slimani\AiAssistant\Models\AssistantChat;
 use Slimani\AiAssistant\Models\AssistantSettings;
 use Slimani\AiAssistant\SettingsPart;
+use Slimani\AiAssistant\SettingsTab;
 use Slimani\AiAssistant\Support\Settings;
+use Slimani\AiAssistant\Support\Web;
 use Symfony\Component\Yaml\Yaml;
 use Throwable;
 
@@ -84,6 +86,12 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         return $part === null ? AssistantPlugin::get()->hasPersonalSettings() : AssistantPlugin::get()->allowsPersonal($part);
     }
 
+    /** @return array<string, SettingsTab> */
+    private function tabs(): array
+    {
+        return $this->manages() ? AssistantPlugin::get()->getSettingsTabs() : [];
+    }
+
     private function load(): void
     {
         $settings = app(Settings::class);
@@ -103,6 +111,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                 'tavily_key' => null, 'has_tavily' => filled($shared['tavily_key'] ?? null),
                 'instructions' => $shared['instructions'] ?? null,
             ],
+            'tabs' => array_map(fn (SettingsTab $tab): array => $tab->fill(), $this->tabs()),
             'mine' => [
                 'models' => $models($mine['models'] ?? []), 'instructions' => $mine['instructions'] ?? null, 'skills' => $mine['skills'] ?? [], 'servers' => $servers($mine['servers'] ?? []),
                 'tavily_key' => null, 'has_tavily' => filled($mine['tavily_key'] ?? null), 'telegram' => $telegram($mine),
@@ -140,6 +149,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                     $this->serversField('mine')->visible(fn (): bool => $own(SettingsPart::Mcp)),
                 ]),
                 Tab::make('Telegram')->visible(fn (): bool => AssistantPlugin::get()->usesTelegram() && ($this->manages() || AssistantPlugin::get()->offersTelegram()))->schema($this->telegramFields()),
+                ...array_values(Arr::map($this->tabs(), fn (SettingsTab $tab, string $name): Tab => Tab::make($tab->label())->schema([Group::make($tab->fields())->statePath("tabs.{$name}")]))),
             ]),
         ]);
     }
@@ -161,10 +171,16 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
      * @param  array<string, mixed>  $typed
      * @param  array<string, mixed>  $saved
      */
-    private function tavilyKey(array $typed, array $saved): ?string
+    private function tavilyKey(string $for, array $typed, array $saved): ?string
     {
+        $key = trim((string) ($typed['tavily_key'] ?? ''));
+
+        if ($key !== '' && ! Web::accepts($key)) {
+            throw ValidationException::withMessages(["data.{$for}.tavily_key" => __(':provider did not accept this key.', ['provider' => 'Tavily'])]);
+        }
+
         // The tab may not be there: then nothing was removed.
-        return trim((string) ($typed['tavily_key'] ?? '')) ?: (($typed['has_tavily'] ?? true) ? ($saved['tavily_key'] ?? null) : null);
+        return $key ?: (($typed['has_tavily'] ?? true) ? ($saved['tavily_key'] ?? null) : null);
     }
 
     /** @return array<int, mixed> */
@@ -299,7 +315,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
                     }),
                 TextInput::make('url')->label(__('Address'))->url()->startsWith(['https://', 'http://'])->maxLength(500)->live(onBlur: true)->placeholder('https://…/v1')
                     ->required()->visible(fn (Get $get): bool => $get('provider') === 'openai-compatible'),
-                TextInput::make('key')->label(__('API key'))->password()->autocomplete('new-password')->maxLength(500)->live(onBlur: true)
+                TextInput::make('key')->visible(fn (Get $get): bool => ! $this->isOfEngine($get('provider')))->label(__('API key'))->password()->autocomplete('new-password')->maxLength(500)->live(onBlur: true)
                     ->required(fn (Get $get): bool => ! $get('has_key') && ! $this->sharesKey($for, $get('provider')) && ! $this->keepsKey($for, $get('id'), $get('provider')) && ($own || ! in_array($get('provider'), ['openai-compatible', null], true) && blank(config("ai.providers.{$get('provider')}.key"))))
                     ->placeholder(fn (Get $get): ?string => $get('has_key') ? __('Saved. Type here to replace it') : null)
                     ->helperText(fn (Get $get): string => ! $get('has_key') && blank($get('key')) && $this->sharesKey($for, $get('provider')) ? __('Without one, the key of your other :provider model is used.', ['provider' => $names[$get('provider')]]) : (! $own && ! $get('has_key') && $get('provider') !== 'openai-compatible' && filled(config("ai.providers.{$get('provider')}.key")) ? __('Without one, the key of the application is used.') : __('Kept encrypted and never shown again.'))),
@@ -317,7 +333,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
     {
         $names = array_map(fn (array $provider): string => $provider[0], Settings::PROVIDERS);
 
-        return $for === 'mine' ? $names : [...$names, 'openai-compatible' => __('Other, OpenAI compatible')];
+        return $for === 'mine' ? $names : [...$names, 'openai-compatible' => __('Other, OpenAI compatible'), ...array_map(fn (array $provider): string => $provider['label'], AssistantPlugin::get()->getEngineProviders())];
     }
 
     private function serversField(string $for): Repeater
@@ -388,6 +404,12 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         $provider = (string) $get('provider');
         $url = $provider === 'openai-compatible' ? (string) $get('url') : null;
 
+        if ($for === 'shared' && $this->isOfEngine($provider)) {
+            $models = rescue(fn (): array => AssistantPlugin::get()->getEngineProviders()[$provider]['models'](), [], false);
+
+            return array_combine($models, $models);
+        }
+
         if (! array_key_exists($provider, $this->providers($for)) || ($url !== null && ! Str::isUrl($url, ['http', 'https']))) {
             return [];
         }
@@ -402,6 +424,12 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         $models = rescue(fn (): array => Settings::modelsOf($provider, $key, $url), [], false);
 
         return array_combine($models, $models);
+    }
+
+    /** Only the engine of the application knows it: it has no key here. */
+    private function isOfEngine(?string $provider): bool
+    {
+        return array_key_exists((string) $provider, AssistantPlugin::get()->getEngineProviders());
     }
 
     /** Another model of this provider has a key: one is enough. */
@@ -459,7 +487,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             'servers' => Settings::supportsServers() ? $this->servers('shared', $data['shared']['servers'] ?? []) : ($sharedBefore['servers'] ?? []),
             'skills' => $skills('shared'),
             'telegram' => $plugin->usesTelegram() ? $this->telegram('shared', $data['shared']['telegram'] ?? [], $sharedBefore['telegram'] ?? []) : ($sharedBefore['telegram'] ?? []),
-            'tavily_key' => $this->tavilyKey($data['shared'] ?? [], $sharedBefore),
+            'tavily_key' => $this->tavilyKey('shared', $data['shared'] ?? [], $sharedBefore),
             'instructions' => trim((string) ($data['shared']['instructions'] ?? '')) ?: null,
         ] : null;
         // A part they may not have now keeps what was saved: it is not used, and is there when they may again.
@@ -468,9 +496,13 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
             'instructions' => $this->personal(SettingsPart::Instructions) ? trim((string) ($data['mine']['instructions'] ?? '')) : null,
             'skills' => $this->personal(SettingsPart::Skills) ? $skills('mine') : null,
             'servers' => $this->personal(SettingsPart::Mcp) && Settings::supportsServers() ? $this->servers('mine', $data['mine']['servers'] ?? []) : null,
-            'tavily_key' => $this->personal(SettingsPart::Web) && $plugin->usesTavily() ? (string) $this->tavilyKey($data['mine'] ?? [], $mineBefore) : null,
+            'tavily_key' => $this->personal(SettingsPart::Web) && $plugin->usesTavily() ? (string) $this->tavilyKey('mine', $data['mine'] ?? [], $mineBefore) : null,
             'telegram' => $this->personal(SettingsPart::Telegram) && $plugin->allowsTelegram() ? $this->telegram('mine', $data['mine']['telegram'] ?? [], $mineBefore['telegram'] ?? []) : null,
         ], fn (mixed $value): bool => $value !== null)] : null;
+
+        foreach ($this->tabs() as $name => $tab) {
+            $tab->save($data['tabs'][$name] ?? []);
+        }
 
         $shared === null || $settings->saveShared($shared);
         $mine === null || $settings->savePersonal($mine);
@@ -491,7 +523,7 @@ class AssistantSetup extends Component implements HasActions, HasSchemas
         $models = [];
 
         foreach ($rows as $index => $row) {
-            $typed = trim((string) ($row['key'] ?? ''));
+            $typed = $this->isOfEngine($row['provider']) ? '' : trim((string) ($row['key'] ?? ''));
             $url = $row['provider'] === 'openai-compatible' ? rtrim((string) $row['url'], '/') : null;
             $key = $typed ?: $this->savedKey($for, [...$row, 'url' => $url]);
 

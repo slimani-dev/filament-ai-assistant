@@ -14,6 +14,7 @@ use Slimani\AiAssistant\SettingsPart;
 use Slimani\AiAssistant\Support\PageReader;
 use Slimani\AiAssistant\Support\Settings;
 use Slimani\AiAssistant\Tests\Fixtures\Models\User;
+use Slimani\AiAssistant\Tests\Fixtures\SignatureTab;
 
 beforeEach(function () {
     Http::preventStrayRequests();
@@ -191,4 +192,29 @@ it('reaches the MCP servers of users only on the public internet', function () {
     } finally {
         PageReader::$resolveUsing = null;
     }
+});
+
+it('takes tabs and providers of the application', function () {
+    SignatureTab::$saved = null;
+    AssistantPlugin::get()->settingsTabs([SignatureTab::class])->engineProvider('shell', 'The shell', fn (): array => ['small', 'large']);
+
+    Livewire::test(AssistantSetup::class)->assertSee('Signature')->assertSet('data.tabs.signature_tab.text', 'Regards')
+        ->set('data.shared.models', [['provider' => 'shell', 'model' => 'large', 'key' => 'ignored']])
+        ->set('data.tabs.signature_tab.text', 'bad')->call('save')->assertHasErrors('data.tabs.signature_tab.text');
+    ($this->fresh)();
+    expect(app(Settings::class)->shared())->toBe([]);
+
+    Livewire::test(AssistantSetup::class)->set('data.shared.models', [['provider' => 'shell', 'model' => 'large', 'key' => 'ignored']])
+        ->set('data.tabs.signature_tab.text', 'Bye')->call('save')->assertHasNoErrors();
+    ($this->fresh)();
+    expect(SignatureTab::$saved)->toBe(['text' => 'Bye'])->and(app(Settings::class)->shared()['models'][0])->toMatchArray(['provider' => 'shell', 'model' => 'large', 'key' => null])
+        // The engine of the plugin passes it over.
+        ->and(array_map(fn ($model): string => $model->provider, AssistantPlugin::get()->getModels() ?? []))->not->toContain('shell');
+
+    // Not for users: neither the tab nor the provider.
+    $this->manager = false;
+    SignatureTab::$saved = null;
+    Livewire::test(AssistantSetup::class)->assertDontSee('Signature')->set('data.tabs.signature_tab.text', 'Mine')->call('save')->assertHasNoErrors()
+        ->set('data.mine.models', [['provider' => 'shell', 'model' => 'large']])->call('save')->assertHasErrors();
+    expect(SignatureTab::$saved)->toBeNull();
 });
