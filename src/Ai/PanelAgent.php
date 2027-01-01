@@ -9,6 +9,7 @@ use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
+use Laravel\Ai\Contracts\HasMiddleware;
 use Laravel\Ai\Contracts\HasSkills;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Files\File;
@@ -19,6 +20,7 @@ use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Promptable;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
+use Slimani\AiAssistant\Ai\Middleware\UseModels;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Support\Attachments;
@@ -28,7 +30,7 @@ use Slimani\AiAssistant\Support\Attachments;
  * Extend it and give it to AssistantPlugin::agent() to change anything that has no setting.
  */
 #[MaxSteps(12)]
-class PanelAgent implements Agent, Conversational, HasSkills, HasTools
+class PanelAgent implements Agent, Conversational, HasMiddleware, HasSkills, HasTools
 {
     use Promptable, RemembersConversations {
         RemembersConversations::messages as private rememberedMessages;
@@ -112,7 +114,14 @@ class PanelAgent implements Agent, Conversational, HasSkills, HasTools
         return [
             ...(app()->bound(PageTools::class) ? array_map(app(...), static::PAGE_TOOLS) : []),
             ...AssistantPlugin::get()->getTools(),
+            ...AssistantPlugin::get()->getWebTools(),
         ];
+    }
+
+    /** @return list<object> */
+    public function middleware(): array
+    {
+        return [new UseModels];
     }
 
     public function skills(): iterable

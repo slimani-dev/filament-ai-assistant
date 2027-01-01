@@ -173,7 +173,7 @@ it('says what is wrong, in words', function () {
 it('limits the messages of a minute', function () {
     AssistantPlugin::get()->rateLimit(1);
     PanelAgent::fake(['One.']);
-    Livewire::test(AssistantPanel::class)->call('ask', 'a')->call('ask', 'b')->assertSee('Too many messages');
+    Livewire::test(AssistantPanel::class)->call('ask', 'a')->call('ask', 'b')->assertSee('You have used all your messages');
 });
 
 it('sends files, keeps them private and cleans up', function () {

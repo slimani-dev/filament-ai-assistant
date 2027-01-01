@@ -10,6 +10,8 @@ use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Support\Facades\Blade;
 use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Providers\Tools\WebFetch;
+use Laravel\Ai\Providers\Tools\WebSearch;
 use Laravel\Ai\Skills\Skill;
 use Livewire\Component;
 use Slimani\AiAssistant\Ai\PanelAgent;
@@ -32,6 +34,25 @@ class AssistantPlugin implements Plugin
 
     protected string|Closure|null $model = null;
 
+    /** @var array<int, AiModel>|Closure|null */
+    protected array|Closure|null $models = null;
+
+    /** @var array<string, AiModel> the ones of this answer, by their name in laravel/ai */
+    protected array $registered = [];
+
+    protected bool|Closure $webSearch = false;
+
+    /** @var array{max: ?int, allow: list<string>, city: ?string, region: ?string, country: ?string, fetch: bool} */
+    protected array $webOptions = ['max' => 5, 'allow' => [], 'city' => null, 'region' => null, 'country' => null, 'fetch' => false];
+
+    protected bool|Closure $showModel = false;
+
+    protected bool|Closure $showUsage = false;
+
+    protected bool|Closure $showLimits = false;
+
+    protected string|bool|Closure $disclaimer = true;
+
     protected string|Closure|null $instructions = null;
 
     /** @var list<array<int, object|class-string>|Closure> */
@@ -45,6 +66,8 @@ class AssistantPlugin implements Plugin
     protected array $skills = [];
 
     protected int $rateLimit = 20;
+
+    protected ?int $dailyLimit = null;
 
     protected bool|Closure $visible = true;
 
@@ -110,6 +133,10 @@ class AssistantPlugin implements Plugin
     /** @return array<array-key, mixed>|string|null */
     public function getProvider(): array|string|null
     {
+        if ($this->models !== null) {
+            return $this->registerModels();
+        }
+
         $provider = $this->evaluate($this->provider);
 
         return $provider instanceof Lab ? $provider->value : $provider;
@@ -118,6 +145,129 @@ class AssistantPlugin implements Plugin
     public function getModel(): ?string
     {
         return $this->evaluate($this->model);
+    }
+
+    /**
+     * The models that can answer, the first one first. The next takes over when one is at its limit, down or refused.
+     * A closure is asked for every answer, with the user signed in. Used instead of provider().
+     *
+     * @param  array<int, AiModel>|Closure(): array<int, AiModel>  $models
+     */
+    public function models(array|Closure|null $models): static
+    {
+        $this->models = $models;
+
+        return $this;
+    }
+
+    /** @return list<AiModel>|null null when models() is not used */
+    public function getModels(): ?array
+    {
+        return $this->models === null ? null : array_values(array_filter([...$this->evaluate($this->models)], fn (AiModel $model): bool => $model->isUsable()));
+    }
+
+    public function findModel(string $name): ?AiModel
+    {
+        return $this->registered[$name] ?? null;
+    }
+
+    /** @return array<string, ?string> */
+    protected function registerModels(): array
+    {
+        $this->registered = [];
+
+        foreach ($this->getModels() ?? [] as $model) {
+            $this->registered[$model->register()] ??= $model;
+        }
+
+        // Those that just refused wait behind the others.
+        return collect($this->registered)->map(fn (AiModel $model): ?string => $model->model)
+            ->sortBy(fn (?string $model, string $name): int => (int) AiModel::isResting($name))->all();
+    }
+
+    /**
+     * Lets the model search the web, with the search of its provider. Providers without one answer without it.
+     *
+     * @param  ?int  $max  searches in one call to the model
+     * @param  list<string>  $allow  only these sites; providers that cannot limit it then do not search
+     * @param  bool  $fetch  also open a page by its address (Anthropic, Gemini, OpenRouter)
+     */
+    public function webSearch(bool|Closure $condition = true, ?int $max = 5, array $allow = [], ?string $city = null, ?string $region = null, ?string $country = null, bool $fetch = false): static
+    {
+        $this->webSearch = $condition;
+        $this->webOptions = compact('max', 'allow', 'city', 'region', 'country', 'fetch');
+
+        return $this;
+    }
+
+    /** @return list<WebSearch|WebFetch> */
+    public function getWebTools(): array
+    {
+        if (! $this->evaluate($this->webSearch)) {
+            return [];
+        }
+
+        ['max' => $max, 'allow' => $allow, 'city' => $city, 'region' => $region, 'country' => $country, 'fetch' => $fetch] = $this->webOptions;
+
+        return [(new WebSearch($max, $allow))->location($city, $region, $country), ...$fetch ? [new WebFetch($max, $allow)] : []];
+    }
+
+    /** Under each answer, the model that wrote it. */
+    public function showModel(bool|Closure $condition = true): static
+    {
+        $this->showModel = $condition;
+
+        return $this;
+    }
+
+    public function showsModel(): bool
+    {
+        return (bool) $this->evaluate($this->showModel);
+    }
+
+    /** Under each answer, the tokens it took. */
+    public function showUsage(bool|Closure $condition = true): static
+    {
+        $this->showUsage = $condition;
+
+        return $this;
+    }
+
+    public function showsUsage(): bool
+    {
+        return (bool) $this->evaluate($this->showUsage);
+    }
+
+    /** Under the text box, the messages left and when they come back. */
+    public function showLimits(bool|Closure $condition = true): static
+    {
+        $this->showLimits = $condition;
+
+        return $this;
+    }
+
+    public function showsLimits(): bool
+    {
+        return (bool) $this->evaluate($this->showLimits);
+    }
+
+    /** The line under the text box. Your own words, or false for none. */
+    public function disclaimer(string|bool|Closure $disclaimer): static
+    {
+        $this->disclaimer = $disclaimer;
+
+        return $this;
+    }
+
+    public function getDisclaimer(): ?string
+    {
+        $disclaimer = $this->evaluate($this->disclaimer);
+
+        return match (true) {
+            $disclaimer === true => __('AI can make mistakes. Check what matters.'),
+            blank($disclaimer) => null,
+            default => $disclaimer,
+        };
     }
 
     /** What your application is and how the assistant should work in it, added to the general instructions. */
@@ -209,10 +359,11 @@ class AssistantPlugin implements Plugin
         return $this->evaluate($this->label) ?? __('Assistant');
     }
 
-    /** Messages of one user in a minute. */
-    public function rateLimit(int $perMinute): static
+    /** Messages of one user in a minute, and in 24 hours. */
+    public function rateLimit(int $perMinute, ?int $perDay = null): static
     {
         $this->rateLimit = $perMinute;
+        $this->dailyLimit = $perDay;
 
         return $this;
     }
@@ -220,6 +371,11 @@ class AssistantPlugin implements Plugin
     public function getRateLimit(): int
     {
         return $this->rateLimit;
+    }
+
+    public function getDailyLimit(): ?int
+    {
+        return $this->dailyLimit;
     }
 
     /** @param  class-string<Component>  $component  opened by the gear at the top of the chat */

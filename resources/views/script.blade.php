@@ -65,6 +65,10 @@
             if (this.resizing) this.resize(document.documentElement.dir === 'rtl' ? event.clientX : document.documentElement.clientWidth - event.clientX);
         },
         nudge(by) { this.resize(this.$root.querySelector('.sla-panel').offsetWidth + (document.documentElement.dir === 'rtl' ? -by : by)); },
+        resets(seconds) {
+            const [value, unit] = seconds < 60 ? [seconds, 'second'] : seconds < 3600 ? [seconds / 60, 'minute'] : [seconds / 3600, 'hour'];
+            return @js(__('resets in :time')).replace(':time', new Intl.NumberFormat(document.documentElement.lang || undefined, { style: 'unit', unit, unitDisplay: 'short' }).format(Math.ceil(value)));
+        },
         toggle() { this.open = ! this.open; this.show(); if (this.open) this.look(); },
         show() {
             localStorage.setItem('sla-open', this.open ? '1' : '0');

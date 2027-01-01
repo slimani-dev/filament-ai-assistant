@@ -18,7 +18,7 @@ use Slimani\AiAssistant\Support\OpenPage;
 use Slimani\AiAssistant\Support\PageSession;
 
 /** The engine that comes with the plugin: any provider of laravel/ai, answering from a queue. */
-class AiEngine implements Deferred, Engine
+class AiEngine implements Deferred, Engine, Limited
 {
     /** Seconds after which nobody is working on an answer any more. */
     private const int LOST = 600;
@@ -29,8 +29,18 @@ class AiEngine implements Deferred, Engine
             return Reply::make(__('Open one of your workspaces first.'));
         }
 
-        if (! RateLimiter::attempt('filament-ai-assistant:'.self::owner(), AssistantPlugin::get()->getRateLimit(), fn (): bool => true)) {
-            return Reply::make(__('Too many messages, try again in a minute.'));
+        if (AssistantPlugin::get()->getModels() === []) {
+            return Reply::make(__('The AI is not connected: its key is missing or was refused.'));
+        }
+
+        foreach (self::limiters() as $key => [$limit]) {
+            if (RateLimiter::tooManyAttempts($key, $limit)) {
+                return Reply::make(__('You have used all your messages. You can write again :time.', ['time' => now()->addSeconds(RateLimiter::availableIn($key))->diffForHumans()]));
+            }
+        }
+
+        foreach (self::limiters() as $key => [, $seconds]) {
+            RateLimiter::hit($key, $seconds);
         }
 
         $answer = Answer::start(self::owner(), $conversation);
@@ -59,8 +69,27 @@ class AiEngine implements Deferred, Engine
         $reply->blocks = [...$reply->blocks, ...$page->blocks];
         $reply->steps = $page->steps;
         $reply->actions = $page->actions;
+        $reply->sources($answer->get('sources') ?? [])->writtenBy($answer->get('model'), $answer->get('tokens'));
 
         return $answer->is(Answer::ASKING) ? $reply->approval($token, self::describe($answer->get('approvals') ?? [])) : $reply;
+    }
+
+    public function limits(): ?array
+    {
+        return collect(self::limiters())->map(fn (array $limiter, string $key): array => [
+            'left' => RateLimiter::remaining($key, $limiter[0]),
+            'limit' => $limiter[0],
+            'resets' => RateLimiter::attempts($key) > 0 ? now()->getTimestamp() + RateLimiter::availableIn($key) : null,
+        ])->sortBy('left')->first();
+    }
+
+    /** @return array<string, array{int, int}> how many messages in how many seconds */
+    private static function limiters(): array
+    {
+        $plugin = AssistantPlugin::get();
+        $key = 'filament-ai-assistant:'.self::owner();
+
+        return array_filter([$key => [$plugin->getRateLimit(), 60], "{$key}:day" => [$plugin->getDailyLimit(), 86400]], fn (array $limiter): bool => $limiter[0] !== null);
     }
 
     public function decide(string $token, bool $approved): void

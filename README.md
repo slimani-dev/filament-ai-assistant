@@ -17,6 +17,8 @@ An AI assistant that sits beside your Filament pages. It sees what is on the scr
 - **Works the page**: search, filters, order, tabs, chart periods.
 - **Sums up tables** with numbers counted by the database, not by the model.
 - **Knows the rest of the panel**: it reads or opens any resource, with the permissions of the user.
+- **Searches the web** when you allow it, and shows where an answer comes from.
+- **Goes on with another model** when the first is at its limit or down, and can use a key of each user.
 - **Uses your own tools**, and asks the user first for the ones that need a yes.
 - Files (pictures, PDF, text), several chats, a resizable panel, dark mode, mobile, English, French and Arabic (right to left).
 
@@ -73,12 +75,61 @@ AssistantPlugin::make()
     ->tools([SearchArticles::class, PublishArticle::class])
     ->label(fn (): string => __('Newsroom assistant'))    // the button in the top bar, “Assistant” by default
     ->visible(fn (): bool => auth()->user()->isEditor())  // who sees the assistant
-    ->rateLimit(20)                                       // messages a minute for each user
+    ->models([…])                                         // instead of provider(), see “Several models”
+    ->webSearch()                                         // off by default, see “Web search”
+    ->rateLimit(20, perDay: 200)                          // messages of each user in a minute, and in 24 hours
+    ->showModel()                                         // under each answer: the model that wrote it
+    ->showUsage()                                         // … and the tokens it took
+    ->showLimits()                                        // under the text box: messages left, and when they come back
+    ->disclaimer('AI can make mistakes.')                 // your own words under the text box, or false for none
     ->suggestions(fn (?OpenPage $page): ?array => null)   // see “Suggestions”
     ->settings(MyAssistantSettings::class)                // a Livewire component behind a gear
     ->agent(MyAgent::class)                               // see "Your own agent"
     ->engine(MyEngine::class);                            // see "Your own engine"
 ```
+
+The `show…` options and `disclaimer()` also take a closure, to show them to some users only.
+
+### Web search
+
+```php
+->webSearch(max: 5, allow: ['laravel.com', 'filamentphp.com'], city: 'Algiers', country: 'DZ')
+```
+
+The provider of the model does the search, and the sources are shown as links under the answer. The assistant looks in your application first, and is told to keep private data out of its searches and to say what comes from the web.
+
+| Provider | Search | `max` | `allow` | Place | `fetch` |
+|---|---|---|---|---|---|
+| Anthropic, OpenRouter | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OpenAI, Azure OpenAI | ✓ | | ✓ | ✓ | |
+| xAI | ✓ | | ✓ | | |
+| Gemini 3 and later | ✓ | | | | ✓ |
+| Groq | ✓ | | | | |
+
+- Other providers, and the Gemma models, answer without searching.
+- With `allow`, a provider that cannot keep to the list does not search at all.
+- `fetch: true` also lets the model open a page by its address. An address can carry data out of your application, so use it together with `allow`.
+- Searches are billed by the provider, apart from the tokens, and some plans have none. When only the search is refused, the assistant answers without it and a warning is logged.
+
+### Several models
+
+The first one answers. The next takes over when it is at its limit, down, or its key is refused:
+
+```php
+use Slimani\AiAssistant\AiModel;
+
+->models(fn (): array => [
+    AiModel::make('gemini', 'the-model-you-want')->key(auth()->user()->ai_key)->label('Your own key'),
+    AiModel::make('gemini', 'a-smaller-model'),
+    AiModel::make('openai'),
+])
+```
+
+- The closure is asked for every answer, with the user signed in, so each user can have models and a key of their own.
+- `key()` is used instead of the one in `config/ai.php`. A model given an empty key is left out. Keep keys in a column with the `encrypted` cast.
+- `label()` is shown by `showModel()` instead of the name of the model.
+- A model that reached its limit is not asked first again until the time its provider gave, or for a minute.
+- Another model takes over only before the first step is done. Later it could do something twice, so the answer stops and says so.
 
 ### Suggestions
 

@@ -2,6 +2,22 @@
 
 All notable changes to `filament-ai-assistant` will be documented in this file.
 
+## v0.9.0 - 2027-01-01
+
+### Added
+- `->webSearch()`: the assistant searches the web with the search of its provider, and shows the sources under the answer. Off by default.
+- `->models()` with `AiModel`: several models in order, each with a key of its own if you want, such as one for each user. The next takes over when one is at its limit, down or refused.
+- `->showModel()`, `->showUsage()` and `->showLimits()`: the model and tokens of each answer, and the messages left with the time they come back. Off by default.
+- `->disclaimer()`: a line under the text box, “AI can make mistakes. Check what matters.” by default. Your own words, or false for none.
+- `->rateLimit(20, perDay: 200)`: a limit for 24 hours too.
+- For your own engine: `Reply::writtenBy()`, `Reply::sources()` and the `Engines\Limited` interface.
+
+### Changed
+- When the provider is at its limit, the chat says when to ask again if the provider tells it.
+
+### Fixed
+- With several providers, one that failed in the middle of an answer made the next one start from the beginning, which could repeat what was already done. The answer now stops there.
+
 ## v0.8.0 - 2026-12-31
 
 ### Added

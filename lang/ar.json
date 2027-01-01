@@ -79,7 +79,6 @@
     "You changed this while I was working, so I left it as you wrote it. My version, if you want it:": "عدّلت هذا أثناء عملي، فتركته كما كتبته. وهذه صياغتي إن أردتها:",
     "“:field” has pictures or blocks that a new text would remove.": "يحتوي «:field» على صور أو كتل سيحذفها نص جديد.",
     "Open one of your workspaces first.": "افتح إحدى مساحات العمل أولًا.",
-    "Too many messages, try again in a minute.": "رسائل كثيرة، أعد المحاولة بعد دقيقة.",
     "This answer is no longer available. Ask again.": "لم يعد هذا الجواب متاحًا. اسأل من جديد.",
     "No answer came. The queue worker may not be running.": "لم يصل أي جواب. قد يكون معالج الطوابير متوقفًا.",
     "Sum up this table": "لخّص هذا الجدول",
@@ -105,5 +104,12 @@
     "The AI service has no room right now. Wait a minute and ask again.": "خدمة الذكاء الاصطناعي مشغولة الآن. انتظر دقيقة ثم اسأل من جديد.",
     "Something went wrong and I could not finish. Check what was saved before asking again.": "حدث خطأ ولم أتمكن من الإكمال. تحقق مما حُفظ قبل إعادة الطلب.",
     "Done.": "تم.",
-    "Suggestions": "اقتراحات"
+    "Suggestions": "اقتراحات",
+    "AI can make mistakes. Check what matters.": "قد يخطئ الذكاء الاصطناعي. تحقق من الأمور المهمة.",
+    "You have used all your messages. You can write again :time.": "استعملت كل رسائلك. يمكنك الكتابة من جديد :time.",
+    "The AI service has reached its limit. You can ask again :time.": "بلغت خدمة الذكاء الاصطناعي حدها. يمكنك السؤال من جديد :time.",
+    "From the web": "من الويب",
+    ":count tokens": ":count رمز",
+    ":left of :limit messages left": "الرسائل المتبقية: :left من :limit",
+    "resets in :time": "تتجدد بعد :time"
 }

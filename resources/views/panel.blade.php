@@ -75,6 +75,9 @@
                         @foreach ($message['blocks'] as $block)
                             @includeIf('filament-ai-assistant::blocks.'.$block['type'], $block)
                         @endforeach
+                        @if (($message['pending'] ?? null) === null && $about = array_filter([$showModel ? $message['model'] ?? null : null, $showUsage && ($message['tokens'] ?? 0) ? __(':count tokens', ['count' => \Illuminate\Support\Number::format($message['tokens'])]) : null]))
+                            <small class="sla-about"><bdi>{!! implode('</bdi> · <bdi>', array_map(e(...), $about)) !!}</bdi></small>
+                        @endif
                     </div>
                 @endif
             @endforeach
@@ -124,6 +127,18 @@
                     <button type="submit" class="sla-send" :disabled="busy || ! (draft.trim() || files.length)" aria-label="{{ __('Send') }}"><x-filament::icon icon="heroicon-m-arrow-up" /></button>
                 </div>
             </form>
+            @if ($limits || $disclaimer)
+                <p class="sla-note">
+                    @if ($disclaimer)<span dir="auto">{{ $disclaimer }}</span>@endif
+                    @if ($limits)
+                        <span dir="auto" x-data="{ now: Date.now() / 1000, ends: @js($limits['resets']), timer: null, init() { this.timer = setInterval(() => this.now = Date.now() / 1000, 1000) }, destroy() { clearInterval(this.timer) } }" wire:key="limits-{{ $limits['left'] }}-{{ $limits['resets'] }}">
+                            <span x-show="! ends || ends > now">{{ __($limits['label'] ?? ':left of :limit messages left', ['left' => $limits['left'], 'limit' => $limits['limit']]) }}</span>
+                            <span x-show="ends && ends <= now" x-cloak>{{ __($limits['label'] ?? ':left of :limit messages left', ['left' => $limits['limit'], 'limit' => $limits['limit']]) }}</span>
+                            <span x-show="ends > now" x-cloak x-text="'· ' + resets(ends - now)"></span>
+                        </span>
+                    @endif
+                </p>
+            @endif
         </footer>
     </aside>
 

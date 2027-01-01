@@ -2,6 +2,9 @@
 
 namespace Slimani\AiAssistant;
 
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Support\Str;
+
 /** An answer: blocks drawn in the chat, and actions the browser carries out on the open page. */
 class Reply
 {
@@ -13,6 +16,12 @@ class Reply
 
     /** @var list<string> what was looked at or done, shown above the answer */
     public array $steps = [];
+
+    /** The model that wrote it, as shown by AssistantPlugin::showModel(). */
+    public ?string $model = null;
+
+    /** Input and output together, as shown by AssistantPlugin::showUsage(). */
+    public ?int $tokens = null;
 
     /** Set when the answer comes later (Engines\Deferred). */
     public ?string $pending = null;
@@ -36,6 +45,30 @@ class Reply
     public function markdown(string $text): self
     {
         return $this->block('markdown', ['text' => $text]);
+    }
+
+    public function writtenBy(?string $model, ?int $tokens = null): self
+    {
+        $this->model = $model;
+        $this->tokens = $tokens;
+
+        return $this;
+    }
+
+    /**
+     * Pages of the web the answer comes from, or the citations of a laravel/ai response.
+     *
+     * @param  iterable<mixed>  $sources
+     */
+    public function sources(iterable $sources): self
+    {
+        $sources = collect($sources)->map(fn (mixed $source): array => $source instanceof Arrayable ? $source->toArray() : (array) $source)
+            ->filter(fn (array $source): bool => preg_match('~^https?://[^/\s]+~i', (string) ($source['url'] ?? '')) === 1)
+            ->unique('url')->take(8)
+            ->map(fn (array $source): array => ['url' => $source['url'], 'title' => Str::limit(Str::squish((string) ($source['title'] ?? '')), 80) ?: (string) parse_url($source['url'], PHP_URL_HOST)])
+            ->values()->all();
+
+        return $sources === [] ? $this : $this->block('sources', ['sources' => $sources]);
     }
 
     public function approval(string $token, string $text): self

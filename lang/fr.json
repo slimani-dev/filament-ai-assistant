@@ -79,7 +79,6 @@
     "You changed this while I was working, so I left it as you wrote it. My version, if you want it:": "Vous avez modifié ceci pendant que je travaillais, je l’ai donc laissé tel quel. Ma version, si vous la voulez :",
     "“:field” has pictures or blocks that a new text would remove.": "« :field » contient des images ou des blocs qu’un nouveau texte supprimerait.",
     "Open one of your workspaces first.": "Ouvrez d’abord un de vos espaces.",
-    "Too many messages, try again in a minute.": "Trop de messages, réessayez dans une minute.",
     "This answer is no longer available. Ask again.": "Cette réponse n’est plus disponible. Posez la question à nouveau.",
     "No answer came. The queue worker may not be running.": "Aucune réponse n’est arrivée. Le worker de la file d’attente ne tourne peut-être pas.",
     "Sum up this table": "Résumer ce tableau",
@@ -105,5 +104,12 @@
     "The AI service has no room right now. Wait a minute and ask again.": "Le service d’IA est saturé pour le moment. Attendez une minute et réessayez.",
     "Something went wrong and I could not finish. Check what was saved before asking again.": "Un problème m'a empêché de terminer. Vérifiez ce qui a été enregistré avant de redemander.",
     "Done.": "C'est fait.",
-    "Suggestions": "Suggestions"
+    "Suggestions": "Suggestions",
+    "AI can make mistakes. Check what matters.": "L’IA peut se tromper. Vérifiez ce qui compte.",
+    "You have used all your messages. You can write again :time.": "Vous avez utilisé tous vos messages. Vous pourrez réécrire :time.",
+    "The AI service has reached its limit. You can ask again :time.": "Le service d’IA a atteint sa limite. Vous pourrez redemander :time.",
+    "From the web": "Sur le web",
+    ":count tokens": ":count jetons",
+    ":left of :limit messages left": "Messages restants : :left sur :limit",
+    "resets in :time": "remise à zéro dans :time"
 }

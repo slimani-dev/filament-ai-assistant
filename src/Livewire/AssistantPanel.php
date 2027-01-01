@@ -13,6 +13,7 @@ use Livewire\Component;
 use Livewire\WithFileUploads;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\Engines\Deferred;
+use Slimani\AiAssistant\Engines\Limited;
 use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Reply;
 use Slimani\AiAssistant\Support\OpenPage;
@@ -173,6 +174,7 @@ class AssistantPanel extends Component
             $conversations[$this->current]['messages'][$index] = [
                 ...$message, 'id' => (string) Str::ulid(), 'pending' => null,
                 'blocks' => $reply->blocks, 'steps' => $reply->steps, 'seconds' => max(1, time() - $message['at']),
+                'model' => $reply->model, 'tokens' => $reply->tokens,
             ];
             $this->store($conversations);
             $this->dispatch('sla-answered', actions: $reply->actions);
@@ -265,7 +267,7 @@ class AssistantPanel extends Component
 
         $messages[] = [
             'id' => (string) Str::ulid(), 'from' => 'assistant', 'pending' => $reply->pending, 'at' => time(),
-            'blocks' => $reply->blocks, 'steps' => [], 'seconds' => 0,
+            'blocks' => $reply->blocks, 'steps' => [], 'seconds' => 0, 'model' => $reply->model, 'tokens' => $reply->tokens,
         ];
 
         $conversation = ['title' => $conversations[$this->current]['title'] ?? (($asked ?: ($files[0]['name'] ?? null)) ?: __('New conversation')), 'messages' => array_slice($messages, -40)];
@@ -311,9 +313,15 @@ class AssistantPanel extends Component
     public function render(): View
     {
         $conversations = $this->conversations();
+        $plugin = AssistantPlugin::get();
+        $engine = $plugin->getEngine();
 
         return view('filament-ai-assistant::panel', [
-            'settings' => AssistantPlugin::get()->getSettings(),
+            'showModel' => $plugin->showsModel(),
+            'showUsage' => $plugin->showsUsage(),
+            'limits' => $engine instanceof Limited && $plugin->showsLimits() ? $engine->limits() : null,
+            'disclaimer' => $plugin->getDisclaimer(),
+            'settings' => $plugin->getSettings(),
             'conversations' => array_map(fn (array $conversation): string => $conversation['title'], $conversations),
             'waiting' => collect($conversations[$this->current]['messages'] ?? [])->contains(fn (array $message): bool => ($message['pending'] ?? null) !== null),
             'messages' => $conversations[$this->current]['messages'] ?? [],

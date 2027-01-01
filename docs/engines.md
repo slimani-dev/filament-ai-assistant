@@ -75,6 +75,8 @@ Implement `Deferred` too, and return `Reply::pending($token)`. The chat asks `ch
 | `forget()` | a new conversation begins |
 | `delete($conversation)` | a chat was deleted |
 
+Implement `Limited` for `->showLimits()`: `limits()` returns the messages left, the limit, and when they come back.
+
 `Slimani\AiAssistant\Engines\AiEngine` and `Jobs\AnswerMessage` are the complete example.
 
 ### What a reply can hold
@@ -87,6 +89,8 @@ Reply::make('Text')
     ->view([['label' => 'Open', 'url' => $url, 'icon' => 'heroicon-o-eye']])
     ->approval($token, 'Delete 3 tasks?')
     ->step('Read the table')      // shown above the answer
+    ->writtenBy('a-model', 1234)  // for showModel() and showUsage()
+    ->sources([['url' => $url, 'title' => 'A page']]) // links to the web, under the answer
     ->open($url)                  // these happen on the page
     ->fill([['path' => 'data.title', 'value' => 'Hello']])
     ->refresh();

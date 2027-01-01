@@ -19,13 +19,18 @@ use Laravel\Ai\Exceptions\InsufficientCreditsException;
 use Laravel\Ai\Exceptions\InvalidApiKeyException;
 use Laravel\Ai\Exceptions\ProviderOverloadedException;
 use Laravel\Ai\Exceptions\RateLimitedException;
+use Laravel\Ai\Responses\AgentResponse;
+use Laravel\Ai\Responses\Data\Step;
+use Laravel\Ai\Responses\Data\UrlCitation;
 use RuntimeException;
 use Slimani\AiAssistant\AssistantPlugin;
 use Slimani\AiAssistant\Engines\AiEngine;
+use Slimani\AiAssistant\Exceptions\AnswerCutShort;
 use Slimani\AiAssistant\PageTools;
 use Slimani\AiAssistant\Support\Answer;
 use Slimani\AiAssistant\Support\Attachments;
 use Slimani\AiAssistant\Support\PageSession;
+use Slimani\AiAssistant\Support\Refusal;
 use Slimani\AiAssistant\Support\Suggestions;
 use Throwable;
 
@@ -106,10 +111,12 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
         $locale = app()->getLocale();
         app()->setLocale($this->locale);
         Answer::find($this->token, $this->owner)?->update(['status' => Answer::DONE, 'text' => match (true) {
-            $exception instanceof InvalidApiKeyException => __('The AI is not connected: its key is missing or was refused.'),
-            $exception instanceof InsufficientCreditsException => __('The AI account has no credit left.'),
+            Refusal::find($exception, InvalidApiKeyException::class) !== null => __('The AI is not connected: its key is missing or was refused.'),
+            Refusal::find($exception, InsufficientCreditsException::class) !== null => __('The AI account has no credit left.'),
             // After a yes the action may already have run.
-            $this->approved !== true && ($exception instanceof RateLimitedException || $exception instanceof ProviderOverloadedException) => __('The AI service has no room right now. Wait a minute and ask again.'),
+            $this->approved !== true && Refusal::find($exception, AnswerCutShort::class) === null && Refusal::find($exception, RateLimitedException::class, ProviderOverloadedException::class) !== null => ($seconds = Refusal::retryAfter($exception)) !== null
+                ? __('The AI service has reached its limit. You can ask again :time.', ['time' => now()->addSeconds($seconds)->diffForHumans()])
+                : __('The AI service has no room right now. Wait a minute and ask again.'),
             default => __('Something went wrong and I could not finish. Check what was saved before asking again.'),
         }]);
         app()->setLocale($locale);
@@ -130,7 +137,7 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
             },
             $this->approved === null ? Attachments::visible($this->files) : [],
             // A yes goes to the provider that asked: another one cannot go on from there.
-            $this->approved === null ? null : $answer->get('provider'),
+            $this->approved === null ? null : $this->asked($agent->provider(), $answer->get('provider')),
         );
 
         $response->conversationId === null || Cache::put($memory, $response->conversationId, now()->addDays(30));
@@ -141,7 +148,38 @@ class AnswerMessage implements ShouldBeEncrypted, ShouldQueue
             'text' => trim($response->text) ?: ($approvals === [] ? __('Done.') : null),
             'approvals' => $approvals,
             'provider' => $response->meta->provider === null ? null : [$response->meta->provider => $response->meta->model],
+            ...$this->about($answer, $response),
         ]);
+    }
+
+    /**
+     * @param  array<array-key, mixed>|string|null  $providers
+     * @param  array<string, ?string>|null  $asked
+     * @return array<string, ?string>|null
+     */
+    private function asked(array|string|null $providers, ?array $asked): ?array
+    {
+        $name = (string) array_key_first($asked ?? []);
+
+        // A key of its own that was changed since: what is set now answers.
+        return str_starts_with($name, 'ondemand_') && ! (is_array($providers) && array_key_exists($name, $providers)) ? null : $asked;
+    }
+
+    /**
+     * What is shown under the answer. After a yes the tokens of the question count too.
+     *
+     * @return array{model: ?string, tokens: int, sources: list<array<string, mixed>>}
+     */
+    private function about(Answer $answer, AgentResponse $response): array
+    {
+        return [
+            'model' => AssistantPlugin::get()->findModel((string) $response->meta->provider)?->getLabel() ?? $response->meta->model,
+            'tokens' => (int) $answer->get('tokens') + $response->usage->totalTokens(),
+            // Each step has its own: it may search, then use a tool, then answer.
+            'sources' => $response->steps->flatMap(fn (Step $step): array => $step->meta->citations->all())
+                ->concat($response->meta->citations)->whereInstanceOf(UrlCitation::class)
+                ->map(fn (UrlCitation $citation): array => ['url' => $citation->url, 'title' => $citation->title])->unique('url')->values()->all(),
+        ];
     }
 
     /** A queue worker knows nobody: sign the user in for this answer only, and check again that they may be here. */
